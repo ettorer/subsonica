@@ -31,7 +31,15 @@ class WebHome extends StatefulWidget {
 class _WebHomeState extends State<WebHome> {
   static const _albumPage = 200;
 
+  /// Recently played albums asked from the server. The extra ones only feed
+  /// the recent artists row, so it fills up without a second call.
+  static const _recentFetch = 50;
+
+  /// Albums shown in the recent albums row.
+  static const _recentShown = 24;
+
   final _recent = <Album>[];
+  final _recentArtists = <Artist>[];
   final _favorites = <Song>[];
   final _suggested = <Song>[];
   final _playlists = <Playlist>[];
@@ -97,13 +105,14 @@ class _WebHomeState extends State<WebHome> {
       _recentError = null;
     });
     try {
-      final page = await client.getRecentAlbums(offset: 0, size: 24);
+      final page = await client.getRecentAlbums(offset: 0, size: _recentFetch);
       if (!mounted || request != _recentRequest) return;
       setState(() {
         _recent
           ..clear()
           ..addAll(page);
         _recentLoading = false;
+        _deriveRecentArtists();
       });
     } catch (error) {
       if (!mounted || request != _recentRequest) return;
@@ -286,6 +295,7 @@ class _WebHomeState extends State<WebHome> {
           ..addAll(artists);
         _artistLetter = letter ?? _artistLetter;
         _artistsLoading = false;
+        _deriveRecentArtists();
       });
     } catch (error) {
       if (!mounted) return;
@@ -293,6 +303,30 @@ class _WebHomeState extends State<WebHome> {
         _artistsError = describeError(error);
         _artistsLoading = false;
       });
+    }
+  }
+
+  /// Subsonic has no recently played artists call. The row lists the
+  /// artists of the recently played albums, newest first, each once. The
+  /// artist image comes from the artist list already loaded for the
+  /// Artists row; the album cover stands in until then.
+  void _deriveRecentArtists() {
+    final known = {for (final artist in _artists) artist.id: artist};
+    final seen = <String>{};
+    _recentArtists.clear();
+    for (final album in _recent) {
+      final id = album.artistId;
+      if (id == null || id.isEmpty || !seen.add(id)) continue;
+      final listed = known[id];
+      final image = listed?.coverArt;
+      _recentArtists.add(
+        Artist(
+          id: id,
+          name: listed?.name ?? album.artist,
+          albumCount: listed?.albumCount ?? 0,
+          coverArt: image != null && image.isNotEmpty ? image : album.artworkId,
+        ),
+      );
     }
   }
 
@@ -305,20 +339,27 @@ class _WebHomeState extends State<WebHome> {
     ];
   }
 
-  void _followTrackChoice(PlayerController player) {
-    if (player.trackChoice == _seenTrackChoice) return;
-    final choice = player.trackChoice;
-    final song = player.trackChoiceSong;
-    _seenTrackChoice = choice;
+  /// Suggestions follow the chosen track, but only once it is playing, so
+  /// getSimilarSongs never delays the start of the audio. Rapid skipping
+  /// only loads suggestions for the track that finally plays.
+  void _followTrackChoice(int startedChoice) {
+    if (startedChoice == _seenTrackChoice) return;
+    _seenTrackChoice = startedChoice;
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || _seenTrackChoice != choice) return;
-      _loadSuggested(song);
+      if (!mounted || _seenTrackChoice != startedChoice) return;
+      _loadSuggested(context.read<PlayerController>().trackChoiceSong);
     });
   }
 
   @override
   Widget build(BuildContext context) {
-    _followTrackChoice(context.watch<PlayerController>());
+    // Only the started choice is watched. Watching the whole player rebuilt
+    // this page (kept alive under every other page) on each player event.
+    _followTrackChoice(
+      context.select<PlayerController, int>(
+        (player) => player.startedTrackChoice,
+      ),
+    );
     final favoriteUpdates = context.watch<FavoriteUpdates>().generation;
     if (favoriteUpdates != _seenFavorites) {
       _seenFavorites = favoriteUpdates;
@@ -341,10 +382,12 @@ class _WebHomeState extends State<WebHome> {
         slivers: [
           SliverToBoxAdapter(child: _SectionTitle(l10n.homeRecent)),
           SliverToBoxAdapter(child: _recentBody()),
-          SliverToBoxAdapter(child: _SectionTitle(l10n.homeFavoriteTracks)),
-          SliverToBoxAdapter(child: _favoritesBody()),
+          SliverToBoxAdapter(child: _SectionTitle(l10n.homeRecentArtists)),
+          SliverToBoxAdapter(child: _recentArtistsBody()),
           SliverToBoxAdapter(child: _SectionTitle(l10n.homeSuggested)),
           SliverToBoxAdapter(child: _suggestedBody()),
+          SliverToBoxAdapter(child: _SectionTitle(l10n.homeFavoriteTracks)),
+          SliverToBoxAdapter(child: _favoritesBody()),
           SliverToBoxAdapter(child: _SectionTitle(l10n.homePlaylists)),
           SliverToBoxAdapter(child: _playlistsBody()),
           SliverToBoxAdapter(child: _SectionTitle(l10n.albums)),
@@ -376,7 +419,7 @@ class _WebHomeState extends State<WebHome> {
     }
     if (_recent.isEmpty) return _SectionMessage(context.l10n.noRecentAlbums);
     return _Rail(
-      itemCount: _recent.length,
+      itemCount: _recent.length < _recentShown ? _recent.length : _recentShown,
       itemBuilder: (context, index) {
         final album = _recent[index];
         return SizedBox(
@@ -385,6 +428,26 @@ class _WebHomeState extends State<WebHome> {
             album: album,
             onTap: () => openAlbum(context, album),
           ),
+        );
+      },
+    );
+  }
+
+  Widget _recentArtistsBody() {
+    if (_recentLoading && _recent.isEmpty) return const _SectionProgress();
+    if (_recentError != null && _recent.isEmpty) {
+      return _SectionMessage(localizeMessage(context.l10n, _recentError!));
+    }
+    if (_recentArtists.isEmpty) {
+      return _SectionMessage(context.l10n.noRecentArtists);
+    }
+    return _Rail(
+      itemCount: _recentArtists.length,
+      itemBuilder: (context, index) {
+        final artist = _recentArtists[index];
+        return _ArtistCard(
+          artist: artist,
+          onTap: () => openArtist(context, artist),
         );
       },
     );
@@ -606,38 +669,68 @@ class _LetterBar extends StatelessWidget {
   final String? selected;
   final ValueChanged<String> onSelected;
 
+  static const _cell = 32.0;
+  static const _sidePadding = 8.0;
+
   @override
   Widget build(BuildContext context) {
     return SizedBox(
       height: WebHomeLayout.alphabetHeight,
-      child: ListView.builder(
-        scrollDirection: Axis.horizontal,
-        padding: const EdgeInsets.symmetric(horizontal: 8),
-        itemCount: libraryAlphabet.length,
-        itemBuilder: (context, index) {
-          final letter = libraryAlphabet[index];
-          final on = letter == selected;
-          return SizedBox(
-            width: 32,
-            child: TextButton(
-              onPressed: () => onSelected(letter),
-              style: TextButton.styleFrom(
-                padding: EdgeInsets.zero,
-                minimumSize: const Size(32, 36),
-                foregroundColor: on ? AppColors.onAccent : AppColors.text,
-                backgroundColor: on ? AppColors.accent : Colors.transparent,
-                shape: const StadiumBorder(),
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final room = constraints.maxWidth - _sidePadding * 2;
+          // Wide enough: spread the letters over the whole width so Z ends
+          // at the right edge. Each letter's touch area fills its share.
+          if (room >= libraryAlphabet.length * _cell) {
+            return Padding(
+              padding: const EdgeInsets.symmetric(horizontal: _sidePadding),
+              child: Row(
+                children: [
+                  for (final letter in libraryAlphabet)
+                    Expanded(child: _letter(letter)),
+                ],
               ),
-              child: Text(
-                letter,
-                style: const TextStyle(
-                  fontWeight: FontWeight.w700,
-                  fontSize: 13,
-                ),
-              ),
-            ),
+            );
+          }
+          // Too narrow for every letter: scroll as before.
+          return ListView.builder(
+            scrollDirection: Axis.horizontal,
+            padding: const EdgeInsets.symmetric(horizontal: _sidePadding),
+            itemCount: libraryAlphabet.length,
+            itemBuilder: (context, index) =>
+                SizedBox(width: _cell, child: _letter(libraryAlphabet[index])),
           );
         },
+      ),
+    );
+  }
+
+  Widget _letter(String letter) {
+    final on = letter == selected;
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        customBorder: const StadiumBorder(),
+        onTap: () => onSelected(letter),
+        child: Center(
+          child: Container(
+            width: _cell,
+            height: 36,
+            alignment: Alignment.center,
+            decoration: ShapeDecoration(
+              color: on ? AppColors.accent : Colors.transparent,
+              shape: const StadiumBorder(),
+            ),
+            child: Text(
+              letter,
+              style: TextStyle(
+                color: on ? AppColors.onAccent : AppColors.text,
+                fontWeight: FontWeight.w700,
+                fontSize: 13,
+              ),
+            ),
+          ),
+        ),
       ),
     );
   }

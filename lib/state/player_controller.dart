@@ -67,6 +67,29 @@ class PlayerController extends ChangeNotifier {
   var _lastLocalSave = DateTime.fromMillisecondsSinceEpoch(0);
   var _lastServerSave = DateTime.fromMillisecondsSinceEpoch(0);
 
+  /// How often the resume point goes to browser storage while playing.
+  static const _localSaveEvery = Duration(seconds: 10);
+
+  /// How often the resume point goes to the server (savePlayQueue).
+  static const _serverSaveEvery = Duration(seconds: 25);
+
+  /// Wait this long after the audio is playing before the extra calls
+  /// (now playing, play queue, music-only look-up, suggestions) start, so
+  /// they never compete with the stream for the network.
+  static const _afterStartDelay = Duration(milliseconds: 1500);
+
+  /// When the track changes while paused there is no start to wait for.
+  static const _pausedStartDelay = Duration(seconds: 8);
+
+  var _startWorkPending = false;
+  var _startWorkRemember = false;
+  Timer? _startWorkTimer;
+  var _startedChoice = 0;
+  final _startClock = Stopwatch();
+  String? _encodedSongsKey;
+  String? _encodedSongs;
+  final Map<String, List<Song>> _albumSongs = {};
+
   late StreamSubscription<PlayerState> _stateSub;
   late StreamSubscription<int?> _indexSub;
   late StreamSubscription<LoopMode> _loopSub;
@@ -127,9 +150,8 @@ class PlayerController extends ChangeNotifier {
     final old = _player;
     _player = AudioPlayer();
     _bindPlayer();
-    try {
-      await old.dispose();
-    } catch (_) {}
+    // Disposing the old element is not needed before the new track loads.
+    unawaited(old.dispose().catchError((Object _) {}));
     if (_disposed) return;
     if (speed != 1) await _player.setSpeed(speed);
     if (loop != LoopMode.off) await _player.setLoopMode(loop);
@@ -143,6 +165,10 @@ class PlayerController extends ChangeNotifier {
   /// song on its own does not change this.
   int get trackChoice => _trackChoice;
   Song? get trackChoiceSong => _trackChoiceSong;
+
+  /// Equals [trackChoice] once the chosen track has actually started
+  /// playing. Work that only follows the track (suggestions) waits on this.
+  int get startedTrackChoice => _startedChoice;
   String get queueTitle => _queueTitle;
   bool get playing => _playing;
   bool get shuffleEnabled => _shuffleEnabled;
@@ -200,7 +226,9 @@ class PlayerController extends ChangeNotifier {
     _musicOnly = false;
     _counterpart = null;
     _siblings.clear();
+    _albumSongs.clear();
     _siblingTicket++;
+    _cancelStartWork();
     _announcedKey = null;
     _scrobbledKey = null;
     positionListenable.value = Duration.zero;
@@ -289,9 +317,9 @@ class PlayerController extends ChangeNotifier {
     }
   }
 
-  List<Song> _resumeSongs() {
+  (int, int) _resumeRange() {
     const maxSongs = 200;
-    if (_queue.length <= maxSongs) return _queue;
+    if (_queue.length <= maxSongs) return (0, _queue.length);
     final index = (_currentIndex ?? 0).clamp(0, _queue.length - 1);
     var start = index - 20;
     if (start < 0) start = 0;
@@ -300,7 +328,7 @@ class PlayerController extends ChangeNotifier {
       end = _queue.length;
       start = max(0, end - maxSongs);
     }
-    return _queue.sublist(start, end);
+    return (start, end);
   }
 
   void _rememberPlayback({bool force = false, Duration? position}) {
@@ -311,15 +339,18 @@ class PlayerController extends ChangeNotifier {
         _switchingMusic) {
       return;
     }
-    final current = _current;
-    if (current == null || current.id.startsWith('phone:')) return;
-    final songs = _resumeSongs();
-    final index = songs.indexWhere((song) => song.id == current.id);
-    if (index < 0) return;
     final now = DateTime.now();
-    if (!force && now.difference(_lastLocalSave) < const Duration(seconds: 5)) {
+    if (!force && now.difference(_lastLocalSave) < _localSaveEvery) {
       return;
     }
+    final current = _current;
+    if (current == null || current.id.startsWith('phone:')) return;
+    final (start, end) = _resumeRange();
+    final songs = start == 0 && end == _queue.length
+        ? _queue
+        : _queue.sublist(start, end);
+    final index = songs.indexWhere((song) => song.id == current.id);
+    if (index < 0) return;
     final at = position ?? positionListenable.value;
     final resume = PlaybackResume(
       songs: songs,
@@ -329,9 +360,16 @@ class PlayerController extends ChangeNotifier {
       queueTitle: _queueTitle,
     );
     _lastLocalSave = now;
-    unawaited(_settings?.saveWebPlayback(resume.encode()));
-    if (!force &&
-        now.difference(_lastServerSave) < const Duration(seconds: 15)) {
+    // The song list only changes with the queue, so it is serialised once.
+    final songsKey = '${identityHashCode(_queue)}:$start:$end';
+    if (_encodedSongsKey != songsKey || _encodedSongs == null) {
+      _encodedSongs = PlaybackResume.encodeSongs(songs);
+      _encodedSongsKey = songsKey;
+    }
+    unawaited(
+      _settings?.saveWebPlayback(resume.encode(songsJson: _encodedSongs)),
+    );
+    if (!force && now.difference(_lastServerSave) < _serverSaveEvery) {
       return;
     }
     final client = _client;
@@ -351,6 +389,83 @@ class PlayerController extends ChangeNotifier {
         _lastServerSave = DateTime.fromMillisecondsSinceEpoch(0);
       }
     }());
+  }
+
+  /// Queues the calls that follow a track change. They run once the player
+  /// reports the new track playing (plus [_afterStartDelay]). A newer track
+  /// change replaces the pending run, so rapid skipping sends nothing for
+  /// the tracks that were skipped.
+  void _armStartWork({bool remember = false}) {
+    _startWorkPending = true;
+    if (remember) _startWorkRemember = true;
+    _startWorkTimer?.cancel();
+    _startWorkTimer = null;
+    if (kDebugMode) {
+      _startClock
+        ..reset()
+        ..start();
+    }
+    _scheduleStartWork();
+  }
+
+  bool get _loadingAudio =>
+      _processing == ProcessingState.loading ||
+      _processing == ProcessingState.buffering;
+
+  void _cancelStartWork() {
+    _startWorkPending = false;
+    _startWorkRemember = false;
+    _startWorkTimer?.cancel();
+    _startWorkTimer = null;
+  }
+
+  void _scheduleStartWork() {
+    if (!_startWorkPending || _disposed) return;
+    final started = _playing && _processing == ProcessingState.ready;
+    if (started && kDebugMode && _startClock.isRunning) {
+      _startClock.stop();
+      debugPrint(
+        '[player] audio ready in ${_startClock.elapsedMilliseconds} ms',
+      );
+    }
+    final Duration delay;
+    if (_loadingAudio) {
+      // Loading or buffering: wait for the next state change.
+      _startWorkTimer?.cancel();
+      _startWorkTimer = null;
+      return;
+    } else if (started) {
+      delay = _afterStartDelay;
+    } else {
+      delay = _pausedStartDelay;
+    }
+    _startWorkTimer?.cancel();
+    _startWorkTimer = Timer(delay, _runStartWork);
+  }
+
+  void _runStartWork() {
+    _startWorkTimer = null;
+    if (!_startWorkPending || _disposed) return;
+    if (_loadingAudio) return;
+    _startWorkPending = false;
+    final remember = _startWorkRemember;
+    _startWorkRemember = false;
+    final song = _current;
+    if (song == null) return;
+    _markNowPlaying(song);
+    if (!_siblings.containsKey(song.id)) unawaited(_resolveSibling(song));
+    if (remember) _rememberPlayback(force: true);
+    if (_startedChoice != _trackChoice) {
+      _startedChoice = _trackChoice;
+      _notify();
+    }
+  }
+
+  /// Picks the cached music-only file for [song] at once, without any
+  /// network call. The look-up for an unknown song runs after the start.
+  void _resetSibling(Song song) {
+    _siblingTicket++;
+    _counterpart = _siblings[song.id];
   }
 
   bool _autoplayBlocked(Object error) {
@@ -389,7 +504,8 @@ class PlayerController extends ChangeNotifier {
       _current = songs[safeIndex];
       _noteTrackChoice(songs[safeIndex]);
       positionListenable.value = Duration.zero;
-      unawaited(_resolveSibling(songs[safeIndex]));
+      _resetSibling(songs[safeIndex]);
+      _armStartWork(remember: true);
       _notify();
       await _guard(generation, () async {
         await _player.seek(Duration.zero, index: safeIndex);
@@ -406,7 +522,8 @@ class PlayerController extends ChangeNotifier {
     _musicOnly = false;
     positionListenable.value = Duration.zero;
     durationListenable.value = Duration(seconds: songs[safeIndex].duration);
-    unawaited(_resolveSibling(songs[safeIndex]));
+    _resetSibling(songs[safeIndex]);
+    _armStartWork(remember: true);
     _notify();
 
     if (kIsWeb) {
@@ -435,7 +552,8 @@ class PlayerController extends ChangeNotifier {
         _currentIndex = pick;
         _current = songs[pick];
         durationListenable.value = Duration(seconds: songs[pick].duration);
-        unawaited(_resolveSibling(songs[pick]));
+        _resetSibling(songs[pick]);
+        _armStartWork(remember: true);
         _notify();
       }
       await _player.play();
@@ -697,7 +815,7 @@ class PlayerController extends ChangeNotifier {
         positionListenable.value = Duration.zero;
         await _player.seek(Duration.zero);
       }
-    }, played: _current).whenComplete(() => _rememberPlayback(force: true));
+    }, played: _current).whenComplete(() => _armStartWork(remember: true));
   }
 
   Future<void> next() {
@@ -776,6 +894,7 @@ class PlayerController extends ChangeNotifier {
     _processing = state.processingState;
     _notify();
     if (paused) _rememberPlayback(force: true);
+    _scheduleStartWork();
   }
 
   void _onIndex(int? index) {
@@ -785,12 +904,14 @@ class PlayerController extends ChangeNotifier {
     final changed = index != _currentIndex || _current?.id != song.id;
     _currentIndex = index;
     _current = song;
-    _markNowPlaying(song);
     if (changed) {
       _musicOnly = false;
-      unawaited(_resolveSibling(song));
+      _resetSibling(song);
       _notify();
-      _rememberPlayback(force: true, position: Duration.zero);
+      _armStartWork(remember: true);
+    } else if (!_startWorkPending &&
+        _announcedKey != '$_playGeneration:${song.id}') {
+      _armStartWork();
     }
   }
 
@@ -818,13 +939,20 @@ class PlayerController extends ChangeNotifier {
     if (wanted == null) return null;
     final local = _library?.songForPath(wanted);
     if (local != null) return local;
+    final queued = songWithPath(_queue, wanted);
+    if (queued != null) return queued;
     final client = _client;
     if (client == null) return null;
     final albumId = song.albumId;
     if (albumId != null && albumId.isNotEmpty) {
       try {
-        final album = await client.getAlbum(albumId);
-        final match = songWithPath(album.songs, wanted);
+        var albumSongs = _albumSongs[albumId];
+        if (albumSongs == null) {
+          albumSongs = (await client.getAlbum(albumId)).songs;
+          if (_albumSongs.length > 30) _albumSongs.clear();
+          _albumSongs[albumId] = albumSongs;
+        }
+        final match = songWithPath(albumSongs, wanted);
         if (match != null) return match;
       } on SubsonicException {
         // The album may be unreachable. The search below is the other look-up.
@@ -886,7 +1014,11 @@ class PlayerController extends ChangeNotifier {
     }
     _lastPosition = position;
     positionListenable.value = position;
-    if (_playing) _rememberPlayback();
+    if (_playing &&
+        !_startWorkPending &&
+        _processing == ProcessingState.ready) {
+      _rememberPlayback();
+    }
     final song = _current;
     if (song == null || !_playing) return;
     final key = '$_playGeneration:${song.id}';
@@ -945,6 +1077,7 @@ class PlayerController extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    _startWorkTimer?.cancel();
     _stateSub.cancel();
     _indexSub.cancel();
     _loopSub.cancel();

@@ -1,7 +1,11 @@
 import 'dart:math';
 
+import 'dart:async';
+
+import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:provider/provider.dart';
 
 import '../l10n/context_l10n.dart';
@@ -9,6 +13,7 @@ import '../models/library.dart';
 import '../services/subsonic_api.dart';
 import 'album_options_sheet.dart';
 import '../state/downloads.dart';
+import '../state/player_controller.dart';
 import '../state/playlist_updates.dart';
 import '../state/session_controller.dart';
 import '../theme/app_colors.dart';
@@ -118,9 +123,37 @@ class _CollectionScreenState extends State<CollectionScreen> {
   var _seenPlaylistUpdates = 0;
   var _removing = false;
 
+  // Web album and playlist pages keep the playing row in view.
+  final _trackScroll = ScrollController();
+  final _activeKey = GlobalKey();
+  PlayerController? _player;
+  int? _seenIndex;
+  String? _seenSongId;
+  var _lastUserScroll = DateTime.fromMillisecondsSinceEpoch(0);
+  var _revealTicket = 0;
+
+  // Cover of the playing track while it belongs to this page. Null shows
+  // the album or playlist cover.
+  String? _playingArtId;
+  var _artTicket = 0;
+
+  bool get _webCollection => kIsWeb;
+
+  /// A genre opens with a short first page so the list shows at once; the
+  /// rest is added in the background, up to [_genreCap] tracks.
+  static const _genreFirstPage = 100;
+  static const _genrePage = 500;
+  static const _genreCap = 3000;
+  var _genreTicket = 0;
+
   @override
   void initState() {
     super.initState();
+    if (_webCollection) {
+      _player = context.read<PlayerController>()..addListener(_onPlayer);
+      _seenIndex = _player!.index;
+      _seenSongId = _player!.current?.id;
+    }
     _title = widget.title;
     _subtitle = widget.subtitle;
     _albumArtist = widget.albumArtist;
@@ -175,6 +208,8 @@ class _CollectionScreenState extends State<CollectionScreen> {
             _albumRating = album.userRating;
             _loading = false;
           });
+          _revealCurrent(animate: false);
+          _syncPlayingArt();
         case CollectionKind.playlist:
           final playlist = await client.getPlaylist(widget.id);
           if (!mounted) return;
@@ -185,14 +220,26 @@ class _CollectionScreenState extends State<CollectionScreen> {
             _songs = playlist.songs;
             _loading = false;
           });
+          _revealCurrent(animate: false);
+          _syncPlayingArt();
         case CollectionKind.genre:
-          final songs = await client.getSongsByGenre(widget.id);
-          if (!mounted) return;
+          final ticket = ++_genreTicket;
+          final songs = await client.getSongsByGenre(
+            widget.id,
+            count: _genreFirstPage,
+          );
+          if (!mounted || ticket != _genreTicket) return;
           setState(() {
             _count = songs.length;
             _songs = songs;
+            _coverArtId = songs.isEmpty ? null : songs.first.artworkId;
             _loading = false;
           });
+          _revealCurrent(animate: false);
+          _syncPlayingArt();
+          if (songs.length >= _genreFirstPage) {
+            unawaited(_loadMoreGenre(client, ticket));
+          }
       }
     } catch (error) {
       if (!mounted) return;
@@ -200,6 +247,161 @@ class _CollectionScreenState extends State<CollectionScreen> {
         _error = localizeMessage(context.l10n, describeError(error));
         _loading = false;
       });
+    }
+  }
+
+  @override
+  void dispose() {
+    _player?.removeListener(_onPlayer);
+    _trackScroll.dispose();
+    super.dispose();
+  }
+
+  void _onPlayer() {
+    final player = _player;
+    if (player == null || !mounted) return;
+    final index = player.index;
+    final songId = player.current?.id;
+    if (index == _seenIndex && songId == _seenSongId) return;
+    _seenIndex = index;
+    _seenSongId = songId;
+    _syncPlayingArt();
+    // Leave the list alone for a few seconds after the user scrolled it.
+    final sinceUser = DateTime.now().difference(_lastUserScroll);
+    if (sinceUser < const Duration(seconds: 4)) return;
+    _revealCurrent();
+  }
+
+  void _noteUserScroll() => _lastUserScroll = DateTime.now();
+
+  /// Shows the playing track's cover when the track is on this page. The
+  /// new image is loaded first, so the old one stays until it can fade over.
+  void _syncPlayingArt() {
+    final player = _player;
+    if (player == null || !mounted) return;
+    final song = player.current;
+    String? wanted;
+    if (song != null &&
+        serverArtwork(song.artworkId) &&
+        song.artworkId != _coverArtId &&
+        _songs.any((item) => item.id == song.id)) {
+      wanted = song.artworkId;
+    }
+    if (wanted == _playingArtId) return;
+    final ticket = ++_artTicket;
+    final url = wanted == null
+        ? null
+        : context
+              .read<SessionController>()
+              .client
+              ?.coverUri(wanted, size: 800)
+              ?.toString();
+    if (wanted == null || url == null) {
+      setState(() => _playingArtId = null);
+      return;
+    }
+    var failed = false;
+    precacheImage(
+      CachedNetworkImageProvider(url),
+      context,
+      onError: (_, _) => failed = true,
+    ).then((_) {
+      if (!mounted || ticket != _artTicket) return;
+      // A track cover that fails to load leaves the page cover in place.
+      setState(() => _playingArtId = failed ? null : wanted);
+    });
+  }
+
+  /// Scrolls the track list so the playing track shows, only when it is
+  /// off screen. Rows far away are not built yet, so the list first jumps
+  /// near the estimated spot and then lines the row up exactly.
+  void _revealCurrent({bool animate = true}) {
+    final player = _player;
+    if (player == null || _songs.isEmpty || !player.matchesQueue(_songs)) {
+      return;
+    }
+    final index = player.index;
+    if (index == null || index < 0 || index >= _songs.length) return;
+    final ticket = ++_revealTicket;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || ticket != _revealTicket || !_trackScroll.hasClients) {
+        return;
+      }
+      if (_alignActive(animate)) return;
+      final position = _trackScroll.position;
+      final total = position.maxScrollExtent + position.viewportDimension;
+      final estimate = total / _songs.length * index;
+      final target = (estimate - position.viewportDimension * 0.3).clamp(
+        position.minScrollExtent,
+        position.maxScrollExtent,
+      );
+      _trackScroll.jumpTo(target);
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || ticket != _revealTicket) return;
+        _alignActive(false);
+      });
+    });
+  }
+
+  /// Returns false when the playing row is not built.
+  bool _alignActive(bool animate) {
+    final rowContext = _activeKey.currentContext;
+    if (rowContext == null || !_trackScroll.hasClients) return false;
+    final box = rowContext.findRenderObject();
+    if (box == null) return false;
+    final viewport = RenderAbstractViewport.maybeOf(box);
+    if (viewport == null) return false;
+    final position = _trackScroll.position;
+    final top = viewport.getOffsetToReveal(box, 0).offset;
+    final bottom = viewport.getOffsetToReveal(box, 1).offset;
+    if (position.pixels <= top && position.pixels >= bottom) return true;
+    final target = viewport
+        .getOffsetToReveal(box, 0.3)
+        .offset
+        .clamp(position.minScrollExtent, position.maxScrollExtent);
+    if (animate) {
+      _trackScroll.animateTo(
+        target,
+        duration: const Duration(milliseconds: 350),
+        curve: Curves.easeOutCubic,
+      );
+    } else {
+      _trackScroll.jumpTo(target);
+    }
+    return true;
+  }
+
+  /// Adds the remaining genre tracks page by page. When this list is
+  /// already playing, the new tracks go to the end of the queue as well, so
+  /// the page and the player stay the same list. Pages wait while a track
+  /// is loading so they never slow the start of the audio.
+  Future<void> _loadMoreGenre(SubsonicClient client, int ticket) async {
+    final player = context.read<PlayerController>();
+    while (mounted && ticket == _genreTicket && _songs.length < _genreCap) {
+      for (var i = 0; i < 20 && player.buffering; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 500));
+      }
+      if (!mounted || ticket != _genreTicket) return;
+      final List<Song> page;
+      try {
+        page = await client.getSongsByGenre(
+          widget.id,
+          count: _genrePage,
+          offset: _songs.length,
+        );
+      } catch (_) {
+        return;
+      }
+      if (!mounted || ticket != _genreTicket || page.isEmpty) return;
+      final room = _genreCap - _songs.length;
+      final more = page.length > room ? page.sublist(0, room) : page;
+      final playingHere = player.matchesQueue(_songs);
+      setState(() {
+        _songs = [..._songs, ...more];
+        _count = _songs.length;
+      });
+      if (playingHere) unawaited(player.appendSongs(more));
+      if (page.length < _genrePage) return;
     }
   }
 
@@ -290,16 +492,17 @@ class _CollectionScreenState extends State<CollectionScreen> {
     final client = context.read<SessionController>().client;
     final downloads = context.watch<DownloadController>();
     _syncPhoneAlbum(downloads);
+    final webCollection = _webCollection;
     final localCover = downloads.coverFile(_coverArtId);
     final cover = localCover != null || !serverArtwork(_coverArtId)
         ? null
         : client?.coverUri(_coverArtId, size: 800)?.toString();
+    final playingArt = webCollection ? _playingArtId : null;
+    final webCover = playingArt == null
+        ? cover
+        : client?.coverUri(playingArt, size: 800)?.toString();
     final width = MediaQuery.sizeOf(context).width;
     final side = (width - 96).clamp(180.0, 280.0);
-    final webCollection =
-        kIsWeb &&
-        (widget.kind == CollectionKind.album ||
-            widget.kind == CollectionKind.playlist);
     final appBar = AppBar(
       actions: [
         if (widget.kind == CollectionKind.album &&
@@ -322,8 +525,8 @@ class _CollectionScreenState extends State<CollectionScreen> {
       body: webCollection
           ? _WebCollectionBody(
               appBar: appBar,
-              cover: cover,
-              localCover: localCover,
+              cover: webCover,
+              localCover: playingArt == null ? localCover : null,
               icon: _icon,
               title: _title,
               subtitle: _subtitle,
@@ -331,6 +534,8 @@ class _CollectionScreenState extends State<CollectionScreen> {
               controls: _transport(),
               onRefresh: _load,
               tracks: _trackSlivers(),
+              scrollController: _trackScroll,
+              onUserScroll: _noteUserScroll,
               currentAlbumId: widget.kind == CollectionKind.album
                   ? widget.id
                   : null,
@@ -415,10 +620,17 @@ class _CollectionScreenState extends State<CollectionScreen> {
         albumId: widget.id,
         songs: songs,
         queueTitle: _title,
+        large: _webCollection,
       ),
       CollectionKind.playlist => PlaylistControls(
         songs: songs,
         queueTitle: _title,
+        large: _webCollection,
+      ),
+      CollectionKind.genre when _webCollection => TrackFavoriteControls(
+        songs: songs,
+        queueTitle: _title,
+        large: true,
       ),
       CollectionKind.genre => CollectionActions(
         songs: songs,
@@ -474,6 +686,7 @@ class _CollectionScreenState extends State<CollectionScreen> {
           onRemove: widget.kind == CollectionKind.playlist
               ? _removeTrack
               : null,
+          activeKey: _webCollection ? _activeKey : null,
         ),
       ),
     ];
@@ -493,6 +706,8 @@ class _WebCollectionBody extends StatelessWidget {
     required this.onRefresh,
     required this.tracks,
     required this.currentAlbumId,
+    required this.scrollController,
+    required this.onUserScroll,
   });
 
   final PreferredSizeWidget appBar;
@@ -506,6 +721,8 @@ class _WebCollectionBody extends StatelessWidget {
   final Future<void> Function() onRefresh;
   final List<Widget> tracks;
   final String? currentAlbumId;
+  final ScrollController scrollController;
+  final VoidCallback onUserScroll;
 
   @override
   Widget build(BuildContext context) {
@@ -528,65 +745,87 @@ class _WebCollectionBody extends StatelessWidget {
                         padding: const EdgeInsets.fromLTRB(24, 8, 16, 8),
                         child: LayoutBuilder(
                           builder: (context, constraints) {
-                            const reserved = 176.0;
+                            // Title, counts and the two rows of car-size
+                            // controls. The cover gets what is left.
+                            const reserved = 270.0;
                             final room = constraints.maxHeight - reserved;
                             final side = min(
                               constraints.maxWidth,
                               max(96.0, room),
                             );
-                            return Column(
-                              crossAxisAlignment: CrossAxisAlignment.stretch,
-                              children: [
-                                Center(
-                                  child: SizedBox(
-                                    width: side,
-                                    height: side,
-                                    child: CoverImage(
-                                      url: cover,
-                                      filePath: localCover,
-                                      icon: icon,
+                            // Scrolls only in a very short window, so
+                            // nothing overflows.
+                            return SingleChildScrollView(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
+                                children: [
+                                  Center(
+                                    child: SizedBox(
+                                      width: side,
+                                      height: side,
+                                      child: AnimatedSwitcher(
+                                        duration: const Duration(
+                                          milliseconds: 350,
+                                        ),
+                                        layoutBuilder: (current, previous) =>
+                                            Stack(
+                                              fit: StackFit.expand,
+                                              children: [...previous, ?current],
+                                            ),
+                                        child: CoverImage(
+                                          key: ValueKey(
+                                            localCover ?? cover ?? '',
+                                          ),
+                                          url: cover,
+                                          filePath: localCover,
+                                          icon: icon,
+                                        ),
+                                      ),
                                     ),
                                   ),
-                                ),
-                                const SizedBox(height: 16),
-                                Text(
-                                  title,
-                                  textAlign: TextAlign.center,
-                                  maxLines: 2,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: const TextStyle(
-                                    fontSize: 22,
-                                    fontWeight: FontWeight.w700,
-                                  ),
-                                ),
-                                if (subtitle != null) ...[
-                                  const SizedBox(height: 4),
+                                  const SizedBox(height: 16),
                                   Text(
-                                    subtitle!,
+                                    title,
                                     textAlign: TextAlign.center,
                                     maxLines: 2,
                                     overflow: TextOverflow.ellipsis,
                                     style: const TextStyle(
+                                      fontSize: 22,
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                                  if (subtitle != null) ...[
+                                    const SizedBox(height: 4),
+                                    Text(
+                                      subtitle!,
+                                      textAlign: TextAlign.center,
+                                      maxLines: 2,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(
+                                        color: AppColors.muted,
+                                      ),
+                                    ),
+                                  ],
+                                  const SizedBox(height: 4),
+                                  Text(
+                                    countLabel,
+                                    textAlign: TextAlign.center,
+                                    style: const TextStyle(
                                       color: AppColors.muted,
                                     ),
                                   ),
+                                  FittedBox(
+                                    fit: BoxFit.scaleDown,
+                                    child: SizedBox(
+                                      width: max(
+                                        constraints.maxWidth,
+                                        carControlsMinWidth,
+                                      ),
+                                      child: controls,
+                                    ),
+                                  ),
                                 ],
-                                const SizedBox(height: 4),
-                                Text(
-                                  countLabel,
-                                  textAlign: TextAlign.center,
-                                  style: const TextStyle(
-                                    color: AppColors.muted,
-                                  ),
-                                ),
-                                FittedBox(
-                                  fit: BoxFit.scaleDown,
-                                  child: SizedBox(
-                                    width: max(constraints.maxWidth, 320),
-                                    child: controls,
-                                  ),
-                                ),
-                              ],
+                              ),
                             );
                           },
                         ),
@@ -602,11 +841,20 @@ class _WebCollectionBody extends StatelessWidget {
               ),
               Expanded(
                 flex: 2,
-                child: RefreshIndicator(
-                  onRefresh: onRefresh,
-                  child: CustomScrollView(
-                    physics: const AlwaysScrollableScrollPhysics(),
-                    slivers: tracks,
+                child: NotificationListener<UserScrollNotification>(
+                  onNotification: (notification) {
+                    if (notification.direction != ScrollDirection.idle) {
+                      onUserScroll();
+                    }
+                    return false;
+                  },
+                  child: RefreshIndicator(
+                    onRefresh: onRefresh,
+                    child: CustomScrollView(
+                      controller: scrollController,
+                      physics: const AlwaysScrollableScrollPhysics(),
+                      slivers: tracks,
+                    ),
                   ),
                 ),
               ),

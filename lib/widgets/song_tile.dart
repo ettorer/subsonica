@@ -168,6 +168,7 @@ class SongSliver extends StatelessWidget {
     this.albumArtist,
     this.groupDiscs = false,
     this.onRemove,
+    this.activeKey,
   });
 
   final List<Song> songs;
@@ -177,6 +178,9 @@ class SongSliver extends StatelessWidget {
   final String? albumArtist;
   final bool groupDiscs;
   final ValueChanged<int>? onRemove;
+
+  /// Put on the playing row so a page can scroll it into view.
+  final GlobalKey? activeKey;
 
   @override
   Widget build(BuildContext context) {
@@ -203,7 +207,7 @@ class SongSliver extends StatelessWidget {
         }
         final songIndex = entry.index;
         final active = queueMatches && player.index == songIndex;
-        return SongTile(
+        final tile = SongTile(
           song: song,
           number: showCover ? null : (song.track ?? songIndex + 1),
           showCover: showCover,
@@ -220,6 +224,9 @@ class SongSliver extends StatelessWidget {
             );
           },
         );
+        final key = activeKey;
+        if (!active || key == null) return tile;
+        return KeyedSubtree(key: key, child: tile);
       }, childCount: entries.length),
     );
   }

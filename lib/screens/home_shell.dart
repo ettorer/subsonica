@@ -36,6 +36,8 @@ class HomeShell extends StatefulWidget {
 }
 
 class _HomeShellState extends State<HomeShell> with RouteAware {
+  static const _genresTab = 4;
+
   final _search = TextEditingController();
   final _searchFocus = FocusNode();
   Timer? _debounce;
@@ -117,11 +119,14 @@ class _HomeShellState extends State<HomeShell> with RouteAware {
         downloads.preferOffline ||
         (!session.isConnected && downloads.hasCompleted);
     final l10n = context.l10n;
-    final searching = !offline && _query.trim().isNotEmpty;
+    final tab = context.watch<LibraryTabs>().index;
+    // On the Genres tab the box filters the genre list instead of searching
+    // the whole library.
+    final genreFilter = !offline && tab == _genresTab;
+    final searching = !offline && !genreFilter && _query.trim().isNotEmpty;
     final tabs = offline
         ? LibraryTabBar.offlineItems(l10n)
         : LibraryTabBar.onlineItems(l10n);
-    final tab = context.watch<LibraryTabs>().index;
     final hideTopBar = kIsWeb && tab == 0 && !offline;
     final optionsButton = IconButton(
       tooltip: l10n.options,
@@ -171,7 +176,9 @@ class _HomeShellState extends State<HomeShell> with RouteAware {
                             });
                           },
                           decoration: InputDecoration(
-                            hintText: l10n.search,
+                            hintText: genreFilter
+                                ? l10n.searchGenres
+                                : l10n.search,
                             prefixIcon: const Icon(
                               Icons.search,
                               color: AppColors.muted,
@@ -221,7 +228,7 @@ class _HomeShellState extends State<HomeShell> with RouteAware {
                             const AlbumsTab(),
                             TracksTab(onSongsLoaded: _onTracksLoaded),
                             const ArtistsTab(),
-                            const GenresTab(),
+                            GenresTab(filter: genreFilter ? _query : ''),
                             const PlaylistsTab(),
                             const FavoritesTab(),
                           ],

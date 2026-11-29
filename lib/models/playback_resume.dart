@@ -19,27 +19,34 @@ class PlaybackResume {
 
   Song get current => songs[currentIndex.clamp(0, songs.length - 1)];
 
-  String encode() {
-    return jsonEncode({
+  /// [songsJson] is the output of [encodeSongs] for [songs]. Passing a
+  /// cached copy skips re-serialising the whole queue on every save.
+  String encode({String? songsJson}) {
+    final header = jsonEncode({
       'savedAt': savedAt.millisecondsSinceEpoch,
       'positionMs': position.inMilliseconds,
       'currentId': current.id,
       'queueTitle': queueTitle,
-      'songs': [
-        for (final song in songs)
-          {
-            'id': song.id,
-            'title': song.title,
-            'artist': song.artist,
-            'album': song.album,
-            'albumId': song.albumId,
-            'artistId': song.artistId,
-            'coverArt': song.coverArt,
-            'duration': song.duration,
-            'path': song.path,
-          },
-      ],
     });
+    final list = songsJson ?? encodeSongs(songs);
+    return '${header.substring(0, header.length - 1)},"songs":$list}';
+  }
+
+  static String encodeSongs(List<Song> songs) {
+    return jsonEncode([
+      for (final song in songs)
+        {
+          'id': song.id,
+          'title': song.title,
+          'artist': song.artist,
+          'album': song.album,
+          'albumId': song.albumId,
+          'artistId': song.artistId,
+          'coverArt': song.coverArt,
+          'duration': song.duration,
+          'path': song.path,
+        },
+    ]);
   }
 
   static PlaybackResume? decode(String? raw) {

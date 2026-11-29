@@ -614,6 +614,12 @@ abstract class AppLocalizations {
   /// **'Search'**
   String get search;
 
+  /// No description provided for @searchGenres.
+  ///
+  /// In en, this message translates to:
+  /// **'Search genres'**
+  String get searchGenres;
+
   /// No description provided for @clear.
   ///
   /// In en, this message translates to:
@@ -1373,8 +1379,20 @@ abstract class AppLocalizations {
   /// No description provided for @homeRecent.
   ///
   /// In en, this message translates to:
-  /// **'Recent'**
+  /// **'Recent albums'**
   String get homeRecent;
+
+  /// No description provided for @homeRecentArtists.
+  ///
+  /// In en, this message translates to:
+  /// **'Recent artists'**
+  String get homeRecentArtists;
+
+  /// No description provided for @noRecentArtists.
+  ///
+  /// In en, this message translates to:
+  /// **'No recent artists'**
+  String get noRecentArtists;
 
   /// No description provided for @homeFavoriteTracks.
   ///

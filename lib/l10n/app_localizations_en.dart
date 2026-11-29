@@ -287,6 +287,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String get search => 'Search';
 
   @override
+  String get searchGenres => 'Search genres';
+
+  @override
   String get clear => 'Clear';
 
   @override
@@ -720,7 +723,13 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
-  String get homeRecent => 'Recent';
+  String get homeRecent => 'Recent albums';
+
+  @override
+  String get homeRecentArtists => 'Recent artists';
+
+  @override
+  String get noRecentArtists => 'No recent artists';
 
   @override
   String get homeFavoriteTracks => 'Favorite tracks';

@@ -510,11 +510,16 @@ class SubsonicClient {
     return parseGenres(data['genres']);
   }
 
-  Future<List<Song>> getSongsByGenre(String genre, {int count = 200}) async {
+  /// The server returns at most 500 songs per call; page with [offset].
+  Future<List<Song>> getSongsByGenre(
+    String genre, {
+    int count = 200,
+    int offset = 0,
+  }) async {
     final data = await _request('getSongsByGenre.view', {
       'genre': genre,
       'count': '$count',
-      'offset': '0',
+      'offset': '$offset',
     });
     return parseSongList(data['songsByGenre']);
   }

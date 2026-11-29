@@ -1,6 +1,5 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
 import '../l10n/context_l10n.dart';
@@ -251,102 +250,14 @@ class _BrowserDebugContent extends StatefulWidget {
 }
 
 class _BrowserDebugContentState extends State<_BrowserDebugContent> {
-  static const _maxEvents = 50;
-  final _events = <String>[];
-
-  @override
-  void initState() {
-    super.initState();
-    HardwareKeyboard.instance.addHandler(_captureKeyEvent);
-  }
-
-  @override
-  void dispose() {
-    HardwareKeyboard.instance.removeHandler(_captureKeyEvent);
-    super.dispose();
-  }
-
-  bool _captureKeyEvent(KeyEvent event) {
-    final modifiers = [
-      if (HardwareKeyboard.instance.isControlPressed) 'Ctrl',
-      if (HardwareKeyboard.instance.isAltPressed) 'Alt',
-      if (HardwareKeyboard.instance.isShiftPressed) 'Shift',
-      if (HardwareKeyboard.instance.isMetaPressed) 'Meta',
-    ];
-    final lines = [
-      '${event.runtimeType} at ${event.timeStamp}',
-      'Logical: ${event.logicalKey.debugName ?? "unknown"} '
-          '(0x${event.logicalKey.keyId.toRadixString(16)})',
-      'Physical: ${event.physicalKey.debugName ?? "unknown"} '
-          '(HID 0x${event.physicalKey.usbHidUsage.toRadixString(16)})',
-      'Label: ${event.logicalKey.keyLabel.isEmpty ? "(none)" : event.logicalKey.keyLabel}',
-      'Modifiers: ${modifiers.isEmpty ? "(none)" : modifiers.join(" + ")}',
-      'Synthesized: ${event.synthesized}',
-    ].join('\n');
-    if (!mounted) return false;
-    setState(() {
-      _events.insert(0, lines);
-      if (_events.length > _maxEvents) _events.removeLast();
-    });
-    return false;
-  }
-
   @override
   Widget build(BuildContext context) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Expanded(
-          flex: 2,
-          child: SingleChildScrollView(
-            child: SelectableText(
-              'User agent:\n${widget.userAgent}\n\n'
-              'Tesla browser (_teslaBrowser): ${widget.isTeslaBrowser}\n\n'
-              '${widget.diagnostics}',
-            ),
-          ),
-        ),
-        const Divider(),
-        Row(
-          children: [
-            Expanded(
-              child: Text(
-                'Keyboard events (${_events.length})',
-                style: const TextStyle(fontWeight: FontWeight.w600),
-              ),
-            ),
-            TextButton(
-              onPressed: _events.isEmpty ? null : () => setState(_events.clear),
-              child: const Text('Clear'),
-            ),
-          ],
-        ),
-        Expanded(
-          flex: 3,
-          child: _events.isEmpty
-              ? const Center(
-                  child: Text(
-                    'Press the car buttons to inspect keyboard events.',
-                    textAlign: TextAlign.center,
-                  ),
-                )
-              : ListView.separated(
-                  itemCount: _events.length,
-                  separatorBuilder: (context, index) =>
-                      const Divider(height: 1),
-                  itemBuilder: (context, index) => Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 8),
-                    child: SelectableText(
-                      _events[index],
-                      style: const TextStyle(
-                        fontFamily: 'monospace',
-                        fontSize: 12,
-                      ),
-                    ),
-                  ),
-                ),
-        ),
-      ],
+    return SingleChildScrollView(
+      child: SelectableText(
+        'User agent:\n${widget.userAgent}\n\n'
+        'Tesla browser (_teslaBrowser): ${widget.isTeslaBrowser}\n\n'
+        '${widget.diagnostics}',
+      ),
     );
   }
 }
