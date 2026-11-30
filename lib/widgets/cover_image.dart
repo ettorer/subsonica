@@ -6,7 +6,9 @@ import 'cover_file.dart';
 
 bool serverArtwork(String? artworkId) {
   if (artworkId == null || artworkId.isEmpty) return false;
-  return !artworkId.startsWith('phone-');
+  if (artworkId.startsWith('phone-')) return false;
+  if (artworkId.startsWith('offline-playlist:')) return false;
+  return true;
 }
 
 class CoverImage extends StatelessWidget {

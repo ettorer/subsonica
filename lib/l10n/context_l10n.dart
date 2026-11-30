@@ -28,6 +28,8 @@ String localizeMessage(AppLocalizations l10n, String message) {
     'Playlist not found.' => l10n.playlistNotFound,
     'The server did not return the file.' => l10n.serverNoFile,
     'There are no tracks to play.' => l10n.noTracksToPlay,
+    'Star tracks to continue from favorites.' => l10n.continueNoFavorites,
+    'Star tracks to build a smart playlist.' => l10n.continueNoSmart,
     'Download these tracks to play them offline.' => l10n.downloadToPlayOffline,
     'Playback failed. Check the server and the track file.' =>
       l10n.playbackFailed,
@@ -63,8 +65,16 @@ String queueLabel(AppLocalizations l10n, String title) {
     'Tracks' => l10n.tracks,
     'Search' => l10n.search,
     'Radio' => l10n.radio,
+    'Continue library' => l10n.continueLibrary,
+    'Continue favorites' => l10n.continueFavorites,
+    'Smart playlist' => l10n.continueSmart,
     _ => title,
   };
+}
+
+String scanningPhoneMusicLabel(AppLocalizations l10n, int albums) {
+  if (albums <= 0) return l10n.scanningPhoneMusic;
+  return '${l10n.scanningPhoneMusic}\n${l10n.albumCount(albums)}';
 }
 
 String displayName(AppLocalizations l10n, String value) {

@@ -100,6 +100,10 @@ class SettingsStore {
 
   Future<void> saveKaraoke(bool enabled) async {}
 
+  Future<String> loadContinue() async => 'off';
+
+  Future<void> saveContinue(String mode) async {}
+
   Future<void> saveLocale(String preference) async {
     if (preference == 'auto') {
       _remove(_localeKey);

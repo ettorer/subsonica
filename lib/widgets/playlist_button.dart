@@ -1,9 +1,12 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../l10n/context_l10n.dart';
 import '../models/library.dart';
 import '../services/subsonic_api.dart';
+import '../state/downloads.dart';
+import '../state/offline_playlists.dart';
 import '../state/playlist_updates.dart';
 import '../state/session_controller.dart';
 import '../theme/app_colors.dart';
@@ -35,11 +38,7 @@ class PlaylistButton extends StatelessWidget {
 }
 
 Future<void> showAddToPlaylistSheet(BuildContext context, Song song) {
-  return showAddSongsToPlaylistSheet(
-    context,
-    [song],
-    label: song.title,
-  );
+  return showAddSongsToPlaylistSheet(context, [song], label: song.title);
 }
 
 Future<void> showAddSongsToPlaylistSheet(
@@ -83,7 +82,9 @@ Future<void> showAddSongsToPlaylistSheet(
                   ),
                 ),
                 const SizedBox(height: 8),
-                Expanded(child: _AddToPlaylistSheet(songs: songs, label: label)),
+                Expanded(
+                  child: _AddToPlaylistSheet(songs: songs, label: label),
+                ),
               ],
             ),
           ),
@@ -108,8 +109,20 @@ class _AddToPlaylistSheetState extends State<_AddToPlaylistSheet> {
   var _loading = true;
   String? _error;
   String? _addingId;
+  var _offline = false;
+  var _checkedMode = false;
 
   static const _creatingId = '__creating__';
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_checkedMode) return;
+    _checkedMode = true;
+    final client = context.read<SessionController>().client;
+    final downloads = context.read<DownloadController>();
+    _offline = !kIsWeb && (client == null || downloads.playFromDownloadsOnly);
+  }
 
   @override
   void initState() {
@@ -118,6 +131,18 @@ class _AddToPlaylistSheetState extends State<_AddToPlaylistSheet> {
   }
 
   Future<void> _load() async {
+    if (_offline) {
+      final playlists = context.read<OfflinePlaylistController>().playlistsFor(
+        context.read<DownloadController>().libraryTracks,
+      );
+      if (!mounted) return;
+      setState(() {
+        _playlists = playlists;
+        _loading = false;
+        _error = null;
+      });
+      return;
+    }
     final client = context.read<SessionController>().client;
     if (client == null) return;
     setState(() {
@@ -148,6 +173,22 @@ class _AddToPlaylistSheetState extends State<_AddToPlaylistSheet> {
       confirmLabel: context.l10n.create,
     );
     if (!mounted || name == null || name.isEmpty) return;
+    if (_offline) {
+      setState(() {
+        _addingId = _creatingId;
+        _error = null;
+      });
+      await context.read<OfflinePlaylistController>().create(
+        name,
+        songs: widget.songs,
+      );
+      if (!mounted) return;
+      context.read<PlaylistUpdates>().notifyChanged();
+      final messenger = ScaffoldMessenger.of(context);
+      Navigator.of(context).pop();
+      messenger.showSnackBar(SnackBar(content: Text(_addedText(name))));
+      return;
+    }
     final client = context.read<SessionController>().client;
     if (client == null) return;
     setState(() {
@@ -163,9 +204,7 @@ class _AddToPlaylistSheetState extends State<_AddToPlaylistSheet> {
       context.read<PlaylistUpdates>().notifyChanged();
       final messenger = ScaffoldMessenger.of(context);
       Navigator.of(context).pop();
-      messenger.showSnackBar(
-        SnackBar(content: Text(_addedText(name))),
-      );
+      messenger.showSnackBar(SnackBar(content: Text(_addedText(name))));
     } catch (error) {
       if (!mounted) return;
       setState(() {
@@ -176,8 +215,27 @@ class _AddToPlaylistSheetState extends State<_AddToPlaylistSheet> {
   }
 
   Future<void> _add(Playlist playlist) async {
+    if (_addingId != null) return;
+    if (_offline) {
+      setState(() {
+        _addingId = playlist.id;
+        _error = null;
+      });
+      await context.read<OfflinePlaylistController>().addSongs(
+        playlist.id,
+        widget.songs,
+      );
+      if (!mounted) return;
+      context.read<PlaylistUpdates>().notifyChanged();
+      final messenger = ScaffoldMessenger.of(context);
+      Navigator.of(context).pop();
+      messenger.showSnackBar(
+        SnackBar(content: Text(_addedText(playlist.name))),
+      );
+      return;
+    }
     final client = context.read<SessionController>().client;
-    if (client == null || _addingId != null) return;
+    if (client == null) return;
     setState(() {
       _addingId = playlist.id;
       _error = null;
@@ -212,11 +270,7 @@ class _AddToPlaylistSheetState extends State<_AddToPlaylistSheet> {
     final message = describeError(error);
     final denied = message.toLowerCase().contains('not authorized');
     if (!denied) return message;
-    final username = context
-        .read<SessionController>()
-        .config
-        ?.username
-        .trim();
+    final username = context.read<SessionController>().config?.username.trim();
     final owner = playlist.owner;
     if (owner.isNotEmpty && username != null && owner != username) {
       return context.l10n.playlistOwnerOnly(owner);
@@ -237,7 +291,10 @@ class _AddToPlaylistSheetState extends State<_AddToPlaylistSheet> {
             children: [
               Text(
                 context.l10n.addToPlaylist,
-                style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
+                style: const TextStyle(
+                  fontSize: 18,
+                  fontWeight: FontWeight.w700,
+                ),
               ),
               const SizedBox(height: 4),
               Text(
@@ -277,9 +334,12 @@ class _AddToPlaylistSheetState extends State<_AddToPlaylistSheet> {
         if (index == 0) return _createRow(creating);
         final playlist = _playlists[index - 1];
         final adding = _addingId == playlist.id;
-        final cover = client
-            ?.coverUri(playlist.artworkId, size: 160)
-            ?.toString();
+        final cover = _offline
+            ? null
+            : client?.coverUri(playlist.artworkId, size: 160)?.toString();
+        final file = _offline
+            ? context.read<DownloadController>().coverFile(playlist.artworkId)
+            : null;
         return InkWell(
           onTap: _addingId == null ? () => _add(playlist) : null,
           child: Padding(
@@ -291,6 +351,7 @@ class _AddToPlaylistSheetState extends State<_AddToPlaylistSheet> {
                   height: 48,
                   child: CoverImage(
                     url: cover,
+                    filePath: file,
                     icon: Icons.queue_music_rounded,
                     borderRadius: BorderRadius.circular(8),
                   ),

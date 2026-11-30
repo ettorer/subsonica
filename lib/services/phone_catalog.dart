@@ -45,6 +45,61 @@ List<Album> albumsFromPhoneTracks(Iterable<PhoneTrack> tracks) {
   return albums;
 }
 
+/// Counts a visible album once its cover and every file have been read.
+class AlbumImportCount {
+  AlbumImportCount(Iterable<String> visibleAlbumIds)
+    : _visible = visibleAlbumIds.toSet();
+
+  final Set<String> _visible;
+  final Map<String, int> _filesLeft = {};
+  final Set<String> _covers = {};
+  final Set<String> _lyrics = {};
+  final Set<String> _counted = {};
+  var albums = 0;
+
+  void addFile(String? albumId) {
+    final id = _id(albumId);
+    if (id == null) return;
+    _filesLeft[id] = (_filesLeft[id] ?? 0) + 1;
+  }
+
+  void seal() {
+    for (final id in _visible) {
+      if ((_filesLeft[id] ?? 0) == 0) _lyrics.add(id);
+    }
+  }
+
+  bool fileRead(String? albumId) {
+    final id = _id(albumId);
+    if (id == null) return false;
+    final left = (_filesLeft[id] ?? 0) - 1;
+    _filesLeft[id] = left < 0 ? 0 : left;
+    if (left <= 0) _lyrics.add(id);
+    return _bump(id);
+  }
+
+  bool coverRead(String? albumId) {
+    final id = _id(albumId);
+    if (id == null) return false;
+    _covers.add(id);
+    return _bump(id);
+  }
+
+  bool _bump(String id) {
+    if (!_visible.contains(id) || _counted.contains(id)) return false;
+    if (!_covers.contains(id) || !_lyrics.contains(id)) return false;
+    _counted.add(id);
+    albums++;
+    return true;
+  }
+
+  String? _id(String? albumId) {
+    final id = albumId?.trim() ?? '';
+    if (id.isEmpty) return null;
+    return id;
+  }
+}
+
 List<Song> visiblePhoneTracks(Iterable<PhoneTrack> tracks) {
   final songs = [
     for (final item in tracks)

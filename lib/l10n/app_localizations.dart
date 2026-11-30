@@ -140,6 +140,60 @@ abstract class AppLocalizations {
   /// **'Play music saved on this phone'**
   String get offlineModeDetail;
 
+  /// No description provided for @continuePlaying.
+  ///
+  /// In en, this message translates to:
+  /// **'Continue playing'**
+  String get continuePlaying;
+
+  /// No description provided for @continuePlayingDetail.
+  ///
+  /// In en, this message translates to:
+  /// **'When the queue ends and repeat is off, play another list.'**
+  String get continuePlayingDetail;
+
+  /// No description provided for @continueOff.
+  ///
+  /// In en, this message translates to:
+  /// **'Off'**
+  String get continueOff;
+
+  /// No description provided for @continueLibrary.
+  ///
+  /// In en, this message translates to:
+  /// **'Random library'**
+  String get continueLibrary;
+
+  /// No description provided for @continueFavorites.
+  ///
+  /// In en, this message translates to:
+  /// **'Random favorites'**
+  String get continueFavorites;
+
+  /// No description provided for @continueSmart.
+  ///
+  /// In en, this message translates to:
+  /// **'Smart playlist'**
+  String get continueSmart;
+
+  /// No description provided for @continueSmartDetail.
+  ///
+  /// In en, this message translates to:
+  /// **'Online only. Similar tracks from each starred song, played once, then a new list.'**
+  String get continueSmartDetail;
+
+  /// No description provided for @continueNoFavorites.
+  ///
+  /// In en, this message translates to:
+  /// **'Star tracks to continue from favorites.'**
+  String get continueNoFavorites;
+
+  /// No description provided for @continueNoSmart.
+  ///
+  /// In en, this message translates to:
+  /// **'Star tracks to build a smart playlist.'**
+  String get continueNoSmart;
+
   /// No description provided for @karaoke.
   ///
   /// In en, this message translates to:
@@ -1184,6 +1238,12 @@ abstract class AppLocalizations {
   /// **'Albums, artists, and tracks you mark with a heart in Navidrome show up here.'**
   String get noFavoritesDetail;
 
+  /// No description provided for @noOfflineFavoritesDetail.
+  ///
+  /// In en, this message translates to:
+  /// **'Albums and tracks you mark with a heart on this phone show up here.'**
+  String get noOfflineFavoritesDetail;
+
   /// No description provided for @playlistsUnavailable.
   ///
   /// In en, this message translates to:
@@ -1201,6 +1261,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Playlists you create on Navidrome show up here.'**
   String get noPlaylistsDetail;
+
+  /// No description provided for @noOfflinePlaylistsDetail.
+  ///
+  /// In en, this message translates to:
+  /// **'Playlists you save here stay on this phone.'**
+  String get noOfflinePlaylistsDetail;
 
   /// No description provided for @rename.
   ///
@@ -1417,6 +1483,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Play a track to see similar songs.'**
   String get homeSuggestedIdle;
+
+  /// No description provided for @homeSuggestedOffline.
+  ///
+  /// In en, this message translates to:
+  /// **'Suggestions need the server.'**
+  String get homeSuggestedOffline;
 
   /// No description provided for @homePlaylists.
   ///

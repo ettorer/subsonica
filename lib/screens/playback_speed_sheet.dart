@@ -18,16 +18,21 @@ import '../widgets/rating_bar.dart';
 import '../widgets/playlist_button.dart';
 
 void openPlaybackSpeed(BuildContext context) {
-  final screenHeight = MediaQuery.sizeOf(context).height;
   showModalBottomSheet<void>(
     context: context,
     backgroundColor: AppColors.surface,
     showDragHandle: true,
-    scrollControlDisabledMaxHeightRatio: 0.6 + 30 / screenHeight,
+    isScrollControlled: true,
     shape: const RoundedRectangleBorder(
       borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
     ),
-    builder: (context) => const PlaybackSpeedSheet(),
+    builder: (context) {
+      final height = MediaQuery.sizeOf(context).height;
+      return ConstrainedBox(
+        constraints: BoxConstraints(maxHeight: height * 0.92),
+        child: const PlaybackSpeedSheet(),
+      );
+    },
   );
 }
 
@@ -66,190 +71,180 @@ class _PlaybackSpeedSheetState extends State<PlaybackSpeedSheet> {
     final bottom = MediaQuery.paddingOf(context).bottom;
     final canStartRadio =
         connected && !offline && player.current != null && !_startingRadio;
-    return Padding(
+    return ListView(
+      shrinkWrap: true,
       padding: EdgeInsets.fromLTRB(12, 0, 16, 12 + bottom),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Padding(
-            padding: const EdgeInsets.only(left: 8),
-            child: Text(
-              l10n.speed,
-              style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
-            ),
+      children: [
+        Padding(
+          padding: const EdgeInsets.only(left: 8),
+          child: Text(
+            l10n.speed,
+            style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
           ),
-          const SizedBox(height: 4),
-          Row(
-            children: [
-              const Icon(Icons.speed_rounded, color: AppColors.muted),
-              Expanded(
-                child: SliderTheme(
-                  data: SliderTheme.of(context).copyWith(
-                    trackHeight: 2,
-                    padding: const EdgeInsets.symmetric(horizontal: 8),
-                    thumbShape: const RoundSliderThumbShape(
-                      enabledThumbRadius: 6,
-                    ),
-                    overlayShape: const RoundSliderOverlayShape(
-                      overlayRadius: 14,
-                    ),
-                    activeTrackColor: AppColors.accent,
-                    inactiveTrackColor: AppColors.outline,
-                    thumbColor: AppColors.accent,
-                    overlayColor: AppColors.accent.withValues(alpha: 0.18),
+        ),
+        const SizedBox(height: 4),
+        Row(
+          children: [
+            const Icon(Icons.speed_rounded, color: AppColors.muted),
+            Expanded(
+              child: SliderTheme(
+                data: SliderTheme.of(context).copyWith(
+                  trackHeight: 2,
+                  padding: const EdgeInsets.symmetric(horizontal: 8),
+                  thumbShape: const RoundSliderThumbShape(
+                    enabledThumbRadius: 6,
                   ),
-                  child: Slider(
-                    value: speed,
-                    min: _min,
-                    max: _max,
-                    onChanged: (next) {
-                      final snapped = _snap(next);
-                      setState(() => _drag = snapped);
-                      context.read<PlayerController>().setSpeed(snapped);
-                    },
-                    onChangeEnd: (next) {
-                      context.read<PlayerController>().setSpeed(_snap(next));
-                      setState(() => _drag = null);
-                    },
+                  overlayShape: const RoundSliderOverlayShape(
+                    overlayRadius: 14,
                   ),
+                  activeTrackColor: AppColors.accent,
+                  inactiveTrackColor: AppColors.outline,
+                  thumbColor: AppColors.accent,
+                  overlayColor: AppColors.accent.withValues(alpha: 0.18),
+                ),
+                child: Slider(
+                  value: speed,
+                  min: _min,
+                  max: _max,
+                  onChanged: (next) {
+                    final snapped = _snap(next);
+                    setState(() => _drag = snapped);
+                    context.read<PlayerController>().setSpeed(snapped);
+                  },
+                  onChangeEnd: (next) {
+                    context.read<PlayerController>().setSpeed(_snap(next));
+                    setState(() => _drag = null);
+                  },
                 ),
               ),
-              Container(
-                width: _valueWidth,
-                height: 26,
-                alignment: Alignment.center,
-                decoration: BoxDecoration(
-                  color: AppColors.surfaceHigh,
-                  borderRadius: BorderRadius.circular(6),
-                ),
-                child: Text(
-                  speed.toStringAsFixed(2),
-                  style: const TextStyle(
-                    fontSize: 13,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
+            ),
+            Container(
+              width: _valueWidth,
+              height: 26,
+              alignment: Alignment.center,
+              decoration: BoxDecoration(
+                color: AppColors.surfaceHigh,
+                borderRadius: BorderRadius.circular(6),
               ),
-            ],
-          ),
-          Padding(
-            padding: const EdgeInsets.only(
-              left: 24,
-              right: _valueWidth,
-              top: 2,
-            ),
-            child: Row(
-              children: [
-                for (var i = 0; i < _presets.length; i++) ...[
-                  if (i > 0) const SizedBox(width: 6),
-                  Expanded(
-                    child: _SpeedPreset(
-                      label: _presets[i] == 1 ? '1' : _presets[i].toString(),
-                      selected: (speed - _presets[i]).abs() < 0.001,
-                      onPressed: () {
-                        setState(() => _drag = null);
-                        context.read<PlayerController>().setSpeed(_presets[i]);
-                      },
-                    ),
-                  ),
-                ],
-              ],
-            ),
-          ),
-          if (song != null) ...[
-            const SizedBox(height: 12),
-            const Divider(height: 1, color: AppColors.outline),
-            Padding(
-              padding: const EdgeInsets.only(left: 8, top: 12),
               child: Text(
-                l10n.rating,
+                speed.toStringAsFixed(2),
                 style: const TextStyle(
-                  fontSize: 16,
+                  fontSize: 13,
                   fontWeight: FontWeight.w600,
                 ),
               ),
             ),
-            RatingBar(
-              rating: context.watch<RatingUpdates>().songRating(song),
-              onChanged: (next) => _rateSong(song, next),
-            ),
-            if (!kIsWeb) ...[
-              const Divider(height: 1, color: AppColors.outline),
-              DownloadSheetTile(
-                downloaded: downloaded,
-                label: downloaded
-                    ? l10n.removeDownload
-                    : inProgress
-                    ? l10n.cancelDownload
-                    : l10n.download,
-                onPressed: () => _downloadSong(song, entry?.status),
-              ),
+          ],
+        ),
+        Padding(
+          padding: const EdgeInsets.only(left: 24, right: _valueWidth, top: 2),
+          child: Row(
+            children: [
+              for (var i = 0; i < _presets.length; i++) ...[
+                if (i > 0) const SizedBox(width: 6),
+                Expanded(
+                  child: _SpeedPreset(
+                    label: _presets[i] == 1 ? '1' : _presets[i].toString(),
+                    selected: (speed - _presets[i]).abs() < 0.001,
+                    onPressed: () {
+                      setState(() => _drag = null);
+                      context.read<PlayerController>().setSpeed(_presets[i]);
+                    },
+                  ),
+                ),
+              ],
             ],
-          ],
-          if (albumSong != null) ...[
-            const Divider(height: 1, color: AppColors.outline),
-            ListTile(
-              contentPadding: const EdgeInsets.only(left: 8, right: 8),
-              leading: const Icon(Icons.album_rounded),
-              title: Text(l10n.showAlbum),
-              onTap: () => _showAlbum(albumSong),
+          ),
+        ),
+        if (song != null) ...[
+          const SizedBox(height: 12),
+          const Divider(height: 1, color: AppColors.outline),
+          Padding(
+            padding: const EdgeInsets.only(left: 8, top: 12),
+            child: Text(
+              l10n.rating,
+              style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
             ),
+          ),
+          RatingBar(
+            rating: context.watch<RatingUpdates>().songRating(song),
+            onChanged: (next) => _rateSong(song, next),
+          ),
+          if (!kIsWeb) ...[
             const Divider(height: 1, color: AppColors.outline),
-            ListTile(
-              contentPadding: const EdgeInsets.only(left: 8, right: 8),
-              enabled: !_findingArtist,
-              leading: _findingArtist
-                  ? const SizedBox(
-                      width: 24,
-                      height: 24,
-                      child: CircularProgressIndicator(strokeWidth: 2.4),
-                    )
-                  : const Icon(Icons.person_rounded),
-              title: Text(l10n.showArtist),
-              onTap: _findingArtist ? null : () => _showArtist(albumSong),
-            ),
-          ],
-          if (kIsWeb && song != null) ...[
-            const Divider(height: 1, color: AppColors.outline),
-            ListTile(
-              contentPadding: const EdgeInsets.only(left: 8, right: 8),
-              leading: const Icon(Icons.playlist_add_rounded),
-              title: Text(l10n.addToPlaylist),
-              onTap: () => showAddToPlaylistSheet(context, song),
+            DownloadSheetTile(
+              downloaded: downloaded,
+              label: downloaded
+                  ? l10n.removeDownload
+                  : inProgress
+                  ? l10n.cancelDownload
+                  : l10n.download,
+              onPressed: () => _downloadSong(song, entry?.status),
             ),
           ],
+        ],
+        if (albumSong != null) ...[
           const Divider(height: 1, color: AppColors.outline),
           ListTile(
             contentPadding: const EdgeInsets.only(left: 8, right: 8),
-            enabled: canStartRadio,
-            leading: _startingRadio
+            leading: const Icon(Icons.album_rounded),
+            title: Text(l10n.showAlbum),
+            onTap: () => _showAlbum(albumSong),
+          ),
+          const Divider(height: 1, color: AppColors.outline),
+          ListTile(
+            contentPadding: const EdgeInsets.only(left: 8, right: 8),
+            enabled: !_findingArtist,
+            leading: _findingArtist
                 ? const SizedBox(
                     width: 24,
                     height: 24,
                     child: CircularProgressIndicator(strokeWidth: 2.4),
                   )
-                : Icon(
-                    Icons.radio_rounded,
-                    color: canStartRadio ? AppColors.text : AppColors.muted,
-                  ),
-            title: Text(l10n.startRadio),
-            subtitle: Text(
-              offline ? l10n.radioOffline : l10n.radioDetail,
-              style: const TextStyle(color: AppColors.muted),
-            ),
-            onTap: canStartRadio ? _startRadio : null,
+                : const Icon(Icons.person_rounded),
+            title: Text(l10n.showArtist),
+            onTap: _findingArtist ? null : () => _showArtist(albumSong),
           ),
-          if (_radioMessage != null)
-            Padding(
-              padding: const EdgeInsets.fromLTRB(8, 0, 8, 8),
-              child: Text(
-                _radioMessage!,
-                style: const TextStyle(color: AppColors.danger, height: 1.35),
-              ),
-            ),
         ],
-      ),
+        if (kIsWeb && song != null) ...[
+          const Divider(height: 1, color: AppColors.outline),
+          ListTile(
+            contentPadding: const EdgeInsets.only(left: 8, right: 8),
+            leading: const Icon(Icons.playlist_add_rounded),
+            title: Text(l10n.addToPlaylist),
+            onTap: () => showAddToPlaylistSheet(context, song),
+          ),
+        ],
+        const Divider(height: 1, color: AppColors.outline),
+        ListTile(
+          contentPadding: const EdgeInsets.only(left: 8, right: 8),
+          enabled: canStartRadio,
+          leading: _startingRadio
+              ? const SizedBox(
+                  width: 24,
+                  height: 24,
+                  child: CircularProgressIndicator(strokeWidth: 2.4),
+                )
+              : Icon(
+                  Icons.radio_rounded,
+                  color: canStartRadio ? AppColors.text : AppColors.muted,
+                ),
+          title: Text(l10n.startRadio),
+          subtitle: Text(
+            offline ? l10n.radioOffline : l10n.radioDetail,
+            style: const TextStyle(color: AppColors.muted),
+          ),
+          onTap: canStartRadio ? _startRadio : null,
+        ),
+        if (_radioMessage != null)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(8, 0, 8, 8),
+            child: Text(
+              _radioMessage!,
+              style: const TextStyle(color: AppColors.danger, height: 1.35),
+            ),
+          ),
+      ],
     );
   }
 

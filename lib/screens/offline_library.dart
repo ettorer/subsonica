@@ -6,11 +6,14 @@ import '../services/local_artists.dart';
 import '../state/downloads.dart';
 import '../theme/app_colors.dart';
 import '../util/format.dart';
+import '../util/phone_scan_gate.dart';
 import '../widgets/album_card.dart';
 import '../widgets/message_page.dart';
 import '../widgets/song_tile.dart';
 import 'artist_screen.dart';
 import 'collection_screen.dart';
+import 'offline_favorites_page.dart';
+import 'offline_playlists_page.dart';
 
 class OfflineLibrary extends StatelessWidget {
   const OfflineLibrary({super.key, required this.tab});
@@ -22,7 +25,9 @@ class OfflineLibrary extends StatelessWidget {
     final downloads = context.watch<DownloadController>();
     if (tab == 0) return _Albums(downloads: downloads);
     if (tab == 1) return _Artists(downloads: downloads);
-    return _Tracks(downloads: downloads);
+    if (tab == 2) return _Tracks(downloads: downloads);
+    if (tab == 3) return const OfflinePlaylistsPage();
+    return const OfflineFavoritesPage();
   }
 }
 
@@ -35,10 +40,20 @@ class _Albums extends StatelessWidget {
   Widget build(BuildContext context) {
     final albums = downloads.libraryAlbums;
     if (albums.isEmpty) {
+      final scanning = downloads.scanningPhoneMusic;
       return MessagePage(
         icon: Icons.download_rounded,
         title: context.l10n.noDownloadedAlbums,
-        detail: context.l10n.noDownloadedAlbumsDetail,
+        detail: scanning
+            ? scanningPhoneMusicLabel(context.l10n, downloads.phoneScanAlbums)
+            : context.l10n.noDownloadedAlbumsDetail,
+        actionLabel: phoneMusicScanAvailable
+            ? context.l10n.scanPhoneMusicNow
+            : null,
+        actionBusy: scanning,
+        onAction: phoneMusicScanAvailable && !scanning
+            ? () => _scanPhoneLibrary(context, downloads)
+            : null,
       );
     }
     return LayoutBuilder(
@@ -72,6 +87,17 @@ class _Albums extends StatelessWidget {
       },
     );
   }
+}
+
+Future<void> _scanPhoneLibrary(
+  BuildContext context,
+  DownloadController downloads,
+) async {
+  final result = await downloads.scanPhoneMusic();
+  if (!context.mounted) return;
+  ScaffoldMessenger.of(context).showSnackBar(
+    SnackBar(content: Text(phoneScanStatusMessage(context.l10n, result))),
+  );
 }
 
 class _Tracks extends StatefulWidget {

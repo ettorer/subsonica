@@ -13,6 +13,7 @@ import '../services/subsonic_api.dart';
 import '../util/music_only.dart';
 import '../util/page_hide.dart';
 import 'local_tracks.dart';
+import 'offline_recent.dart';
 
 class PlayerController extends ChangeNotifier {
   PlayerController() {
@@ -61,6 +62,7 @@ class PlayerController extends ChangeNotifier {
   var _siblingTicket = 0;
   var _webPlayerUsed = false;
   SettingsStore? _settings;
+  OfflineRecentController? _offlineRecent;
   var _resumeReady = false;
   var _restoring = false;
   var _watchingPageHide = false;
@@ -170,6 +172,10 @@ class PlayerController extends ChangeNotifier {
   /// playing. Work that only follows the track (suggestions) waits on this.
   int get startedTrackChoice => _startedChoice;
   String get queueTitle => _queueTitle;
+  int get playGeneration => _playGeneration;
+
+  /// The queue played through to the end. Repeat and a new queue clear this.
+  bool get reachedEnd => _processing == ProcessingState.completed;
   bool get playing => _playing;
   bool get shuffleEnabled => _shuffleEnabled;
   LoopMode get loopMode => _loopMode;
@@ -201,6 +207,10 @@ class PlayerController extends ChangeNotifier {
 
   void bindLibrary(LocalTracks library) {
     _library = library;
+  }
+
+  void bindOfflineRecent(OfflineRecentController recent) {
+    _offlineRecent = recent;
   }
 
   void bindSettings(SettingsStore store) {
@@ -1036,6 +1046,15 @@ class PlayerController extends ChangeNotifier {
     _announcedKey = key;
     _scrobbledKey = null;
     _scrobble(song.id, submission: false);
+    _noteOfflineRecent(song);
+  }
+
+  void _noteOfflineRecent(Song song) {
+    final library = _library;
+    if (library == null) return;
+    final shown = lyricsTrack ?? song;
+    if (library.audioPath(shown.id) == null) return;
+    _offlineRecent?.note(shown);
   }
 
   void _scrobble(String id, {required bool submission}) {
@@ -1046,6 +1065,8 @@ class PlayerController extends ChangeNotifier {
     }
     _client?.scrobble(id, submission: submission);
   }
+
+  void showMessage(String message) => _setError(message);
 
   void _setError(String message, {bool offerPhoneScan = false}) {
     _error = message;

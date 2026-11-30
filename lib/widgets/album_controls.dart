@@ -1,10 +1,14 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../l10n/context_l10n.dart';
 import '../models/library.dart';
+import '../services/offline_favorites.dart';
 import '../services/subsonic_api.dart';
+import '../state/downloads.dart';
 import '../state/favorite_updates.dart';
+import '../state/offline_favorites.dart';
 import '../state/player_controller.dart';
 import '../state/session_controller.dart';
 import '../screens/artist_screen.dart';
@@ -40,6 +44,7 @@ class _AlbumControlsState extends State<AlbumControls> {
     final songs = widget.songs;
     final enabled = songs.isNotEmpty;
     final starred = enabled && songs.every(favorites.starredFor);
+    final offline = _offlineFavorites(context);
     return PlaybackBar(
       songs: songs,
       queueTitle: widget.queueTitle,
@@ -49,7 +54,9 @@ class _AlbumControlsState extends State<AlbumControls> {
           ? context.l10n.unfavoriteAlbum
           : context.l10n.favoriteAlbum,
       onFavorite:
-          enabled && !_starring && !widget.albumId.startsWith('phone-album:')
+          enabled &&
+              !_starring &&
+              (offline || !widget.albumId.startsWith('phone-album:'))
           ? () => _toggleFavorite(starred)
           : null,
     );
@@ -58,14 +65,48 @@ class _AlbumControlsState extends State<AlbumControls> {
   Future<void> _toggleFavorite(bool starred) async {
     final client = context.read<SessionController>().client;
     final updates = context.read<FavoriteUpdates>();
-    if (client == null || _starring) return;
+    final offline = _offlineFavorites(context);
+    if (_starring || (!offline && client == null)) return;
     final next = !starred;
+    if (offline) {
+      setState(() => _starring = true);
+      for (final song in widget.songs) {
+        updates.setStarred(song.id, next);
+      }
+      try {
+        await context.read<OfflineFavoriteController>().setAlbum(
+          Album(
+            id: widget.albumId,
+            name: widget.queueTitle,
+            artist: widget.songs.first.artist,
+            coverArt: widget.songs.first.artworkId,
+            songCount: widget.songs.length,
+            songs: widget.songs,
+          ),
+          widget.songs,
+          next,
+        );
+      } catch (error) {
+        for (final song in widget.songs) {
+          updates.setStarred(song.id, starred);
+        }
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(localizeMessage(context.l10n, describeError(error))),
+          ),
+        );
+      } finally {
+        if (mounted) setState(() => _starring = false);
+      }
+      return;
+    }
     setState(() => _starring = true);
     for (final song in widget.songs) {
       updates.setStarred(song.id, next);
     }
     try {
-      await client.setAlbumStarred(widget.albumId, starred: next);
+      await client!.setAlbumStarred(widget.albumId, starred: next);
     } catch (error) {
       for (final song in widget.songs) {
         updates.setStarred(song.id, starred);
@@ -88,10 +129,12 @@ class PlaylistControls extends StatefulWidget {
     required this.songs,
     required this.queueTitle,
     this.large = false,
+    this.favorite = true,
   });
 
   final List<Song> songs;
   final String queueTitle;
+  final bool favorite;
 
   /// Two rows of big buttons for the web playlist page used in the car.
   final bool large;
@@ -106,9 +149,11 @@ class _PlaylistControlsState extends State<PlaylistControls> {
   @override
   Widget build(BuildContext context) {
     final favorites = context.watch<FavoriteUpdates>();
+    final client = context.read<SessionController>().client;
     final songs = widget.songs;
     final enabled = songs.isNotEmpty;
     final starred = enabled && songs.every(favorites.starredFor);
+    final offline = _offlineFavorites(context);
     return PlaybackBar(
       songs: songs,
       queueTitle: widget.queueTitle,
@@ -117,22 +162,55 @@ class _PlaylistControlsState extends State<PlaylistControls> {
       favoriteTooltip: starred
           ? context.l10n.unfavoritePlaylist
           : context.l10n.favoritePlaylist,
-      onFavorite: enabled && !_starring ? () => _toggleFavorite(starred) : null,
+      onFavorite:
+          widget.favorite &&
+              enabled &&
+              !_starring &&
+              (offline || client != null)
+          ? () => _toggleFavorite(starred)
+          : null,
     );
   }
 
   Future<void> _toggleFavorite(bool starred) async {
     final client = context.read<SessionController>().client;
     final updates = context.read<FavoriteUpdates>();
-    if (client == null || _starring) return;
+    final offline = _offlineFavorites(context);
+    if (_starring || (!offline && client == null)) return;
     final next = !starred;
+    if (offline) {
+      final ids = [for (final song in widget.songs) song.id];
+      setState(() => _starring = true);
+      for (final id in ids) {
+        updates.setStarred(id, next);
+      }
+      try {
+        await context.read<OfflineFavoriteController>().setTracks(
+          widget.songs,
+          next,
+        );
+      } catch (error) {
+        for (final id in ids) {
+          updates.setStarred(id, starred);
+        }
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(localizeMessage(context.l10n, describeError(error))),
+          ),
+        );
+      } finally {
+        if (mounted) setState(() => _starring = false);
+      }
+      return;
+    }
     final ids = [for (final song in widget.songs) song.id];
     setState(() => _starring = true);
     for (final id in ids) {
       updates.setStarred(id, next);
     }
     try {
-      await client.setSongsStarred(ids, starred: next);
+      await client!.setSongsStarred(ids, starred: next);
     } catch (error) {
       for (final id in ids) {
         updates.setStarred(id, starred);
@@ -603,3 +681,14 @@ class _PlayControl extends StatelessWidget {
 
 /// Width under which the web album and playlist controls scale down.
 const carControlsMinWidth = _CarSizes.minWidth;
+
+bool _offlineFavorites(BuildContext context) {
+  final session = context.read<SessionController>();
+  final downloads = context.read<DownloadController>();
+  return offlineFavoriteMode(
+    web: kIsWeb,
+    connected: session.isConnected,
+    preferOffline: downloads.playFromDownloadsOnly,
+    hasCompleted: downloads.hasCompleted,
+  );
+}

@@ -39,12 +39,14 @@ class DownloadController extends ChangeNotifier implements LocalTracks {
   var _clientSeen = false;
   var _phoneReady = false;
   var _scanningPhoneMusic = false;
+  var _phoneScanAlbums = 0;
   String? _cancelSongId;
   DateTime _lastProgress = DateTime.fromMillisecondsSinceEpoch(0);
 
   bool get ready => _ready;
   bool get preferOffline => _preferOffline;
   bool get scanningPhoneMusic => _scanningPhoneMusic;
+  int get phoneScanAlbums => _phoneScanAlbums;
   bool get hasCompleted => _entries.values.any((entry) => entry.isComplete);
 
   int get byteCount {
@@ -206,13 +208,14 @@ class DownloadController extends ChangeNotifier implements LocalTracks {
       return const PhoneScanResult(PhoneScanStatus.failed);
     }
     _scanningPhoneMusic = true;
+    _phoneScanAlbums = 0;
     notifyListeners();
     try {
       if (!_phoneReady) {
         await _phone.open();
         _phoneReady = true;
       }
-      final scanned = await readPhoneMusic();
+      final scanned = await readPhoneMusic(onAlbums: _setPhoneScanAlbums);
       if (scanned == null) {
         return const PhoneScanResult(PhoneScanStatus.denied);
       }
@@ -225,8 +228,15 @@ class DownloadController extends ChangeNotifier implements LocalTracks {
       return const PhoneScanResult(PhoneScanStatus.failed);
     } finally {
       _scanningPhoneMusic = false;
+      _phoneScanAlbums = 0;
       notifyListeners();
     }
+  }
+
+  void _setPhoneScanAlbums(int count) {
+    if (count == _phoneScanAlbums) return;
+    _phoneScanAlbums = count;
+    notifyListeners();
   }
 
   Future<void> init() async {

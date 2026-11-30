@@ -1,10 +1,15 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../l10n/context_l10n.dart';
 import '../models/library.dart';
 import '../services/subsonic_api.dart';
+import '../state/downloads.dart';
 import '../state/favorite_updates.dart';
+import '../state/offline_favorites.dart';
+import '../state/offline_playlists.dart';
+import '../state/offline_recent.dart';
 import '../state/player_controller.dart';
 import '../state/playlist_updates.dart';
 import '../state/session_controller.dart';
@@ -19,10 +24,18 @@ import 'artist_screen.dart';
 import 'collection_screen.dart';
 
 class WebHome extends StatefulWidget {
-  const WebHome({super.key, this.active = false, this.shownTick = 0});
+  const WebHome({
+    super.key,
+    this.active = false,
+    this.shownTick = 0,
+    this.offline = false,
+  });
 
   final bool active;
   final int shownTick;
+
+  /// Phone library saved on the device. The web home never sets this.
+  final bool offline;
 
   @override
   State<WebHome> createState() => _WebHomeState();
@@ -68,15 +81,19 @@ class _WebHomeState extends State<WebHome> {
   var _seenPlaylists = 0;
   var _seenTrackChoice = 0;
 
+  bool get _phoneOffline => !kIsWeb && widget.offline;
+
   @override
   void initState() {
     super.initState();
+    if (_phoneOffline) return;
     WidgetsBinding.instance.addPostFrameCallback((_) => _loadAll());
   }
 
   @override
   void didUpdateWidget(WebHome oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (_phoneOffline) return;
     final shownAgain =
         widget.active &&
         (!oldWidget.active || widget.shownTick != oldWidget.shownTick);
@@ -84,6 +101,7 @@ class _WebHomeState extends State<WebHome> {
   }
 
   Future<void> _loadAll() async {
+    if (_phoneOffline) return;
     final albumLetter = _albumLetter;
     final artistLetter = _artistLetter;
     _albumScan = AlbumLetterScan();
@@ -351,29 +369,97 @@ class _WebHomeState extends State<WebHome> {
     });
   }
 
+  /// Fills the same rows from the lists saved on the phone.
+  void _applyOffline(BuildContext context) {
+    final downloads = context.watch<DownloadController>();
+    final recent = context.watch<OfflineRecentController>();
+    final favorites = context.watch<OfflineFavoriteController>();
+    final playlists = context.watch<OfflinePlaylistController>();
+    final library = downloads.libraryAlbums;
+    final tracks = downloads.libraryTracks;
+    final artists = downloads.libraryArtists;
+    _recent
+      ..clear()
+      ..addAll(recent.albumsFor(library));
+    _recentArtists
+      ..clear()
+      ..addAll(recent.artistsFor(library));
+    _favorites
+      ..clear()
+      ..addAll(favorites.songsFor(tracks));
+    _playlists
+      ..clear()
+      ..addAll(playlists.playlistsFor(tracks));
+    _artists
+      ..clear()
+      ..addAll(artists);
+    _recentLoading = false;
+    _recentError = null;
+    _favoritesLoading = false;
+    _favoritesError = null;
+    _playlistsLoading = false;
+    _playlistsError = null;
+    _artistsLoading = false;
+    _artistsError = null;
+    _albumsLoading = false;
+    _albumsError = null;
+    _suggestedLoading = false;
+    _suggestedError = null;
+    _suggested.clear();
+    _albumLetter ??=
+        firstLibraryLetter(library.map((album) => album.name)) ??
+        libraryAlphabet.first;
+    _artistLetter ??= firstLibraryLetter(artists.map((artist) => artist.name));
+    final albumLetter = _albumLetter;
+    _albums
+      ..clear()
+      ..addAll([
+        for (final album in library)
+          if (albumLetter != null && libraryLetter(album.name) == albumLetter)
+            album,
+      ]);
+  }
+
   @override
   Widget build(BuildContext context) {
-    // Only the started choice is watched. Watching the whole player rebuilt
-    // this page (kept alive under every other page) on each player event.
-    _followTrackChoice(
-      context.select<PlayerController, int>(
-        (player) => player.startedTrackChoice,
-      ),
+    if (_phoneOffline) {
+      _applyOffline(context);
+    } else {
+      // Only the started choice is watched. Watching the whole player rebuilt
+      // this page (kept alive under every other page) on each player event.
+      _followTrackChoice(
+        context.select<PlayerController, int>(
+          (player) => player.startedTrackChoice,
+        ),
+      );
+      final favoriteUpdates = context.watch<FavoriteUpdates>().generation;
+      if (favoriteUpdates != _seenFavorites) {
+        _seenFavorites = favoriteUpdates;
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) _loadFavorites();
+        });
+      }
+      final playlistUpdates = context.watch<PlaylistUpdates>().generation;
+      if (playlistUpdates != _seenPlaylists) {
+        _seenPlaylists = playlistUpdates;
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) _loadPlaylists();
+        });
+      }
+    }
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final mobile = !kIsWeb;
+        return _HomeMetrics(
+          cover: WebHomeLayout.coverWidth(constraints.maxWidth, mobile: mobile),
+          albumTitleSize: mobile ? 13 : 14,
+          child: _page(context),
+        );
+      },
     );
-    final favoriteUpdates = context.watch<FavoriteUpdates>().generation;
-    if (favoriteUpdates != _seenFavorites) {
-      _seenFavorites = favoriteUpdates;
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) _loadFavorites();
-      });
-    }
-    final playlistUpdates = context.watch<PlaylistUpdates>().generation;
-    if (playlistUpdates != _seenPlaylists) {
-      _seenPlaylists = playlistUpdates;
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) _loadPlaylists();
-      });
-    }
+  }
+
+  Widget _page(BuildContext context) {
     final l10n = context.l10n;
     return RefreshIndicator(
       onRefresh: _loadAll,
@@ -394,7 +480,13 @@ class _WebHomeState extends State<WebHome> {
           SliverToBoxAdapter(
             child: _LetterBar(
               selected: _albumLetter,
-              onSelected: _searchAlbums,
+              onSelected: (letter) {
+                if (_phoneOffline) {
+                  setState(() => _albumLetter = letter);
+                } else {
+                  _searchAlbums(letter);
+                }
+              },
             ),
           ),
           SliverToBoxAdapter(child: _albumsBody()),
@@ -422,10 +514,12 @@ class _WebHomeState extends State<WebHome> {
       itemCount: _recent.length < _recentShown ? _recent.length : _recentShown,
       itemBuilder: (context, index) {
         final album = _recent[index];
+        final metrics = _HomeMetrics.of(context);
         return SizedBox(
-          width: WebHomeLayout.cover,
+          width: metrics.cover,
           child: AlbumCard(
             album: album,
+            titleSize: metrics.albumTitleSize,
             onTap: () => openAlbum(context, album),
           ),
         );
@@ -461,7 +555,11 @@ class _WebHomeState extends State<WebHome> {
       return _SectionMessage(localizeMessage(context.l10n, _favoritesError!));
     }
     if (_favorites.isEmpty) {
-      return _SectionMessage(context.l10n.noFavoriteTracks);
+      return _SectionMessage(
+        _phoneOffline
+            ? context.l10n.noOfflineFavoritesDetail
+            : context.l10n.noFavoriteTracks,
+      );
     }
     return _Rail(
       itemCount: _favorites.length,
@@ -483,6 +581,9 @@ class _WebHomeState extends State<WebHome> {
   }
 
   Widget _suggestedBody() {
+    if (_phoneOffline) {
+      return _SectionMessage(context.l10n.homeSuggestedOffline);
+    }
     if (_seenTrackChoice == 0 &&
         _suggested.isEmpty &&
         _suggestedError == null) {
@@ -521,7 +622,13 @@ class _WebHomeState extends State<WebHome> {
     if (_playlistsError != null && _playlists.isEmpty) {
       return _SectionMessage(localizeMessage(context.l10n, _playlistsError!));
     }
-    if (_playlists.isEmpty) return _SectionMessage(context.l10n.noPlaylists);
+    if (_playlists.isEmpty) {
+      return _SectionMessage(
+        _phoneOffline
+            ? context.l10n.noOfflinePlaylistsDetail
+            : context.l10n.noPlaylists,
+      );
+    }
     return _Rail(
       itemCount: _playlists.length,
       itemBuilder: (context, index) {
@@ -544,10 +651,12 @@ class _WebHomeState extends State<WebHome> {
       itemCount: _albums.length,
       itemBuilder: (context, index) {
         final album = _albums[index];
+        final metrics = _HomeMetrics.of(context);
         return SizedBox(
-          width: WebHomeLayout.cover,
+          width: metrics.cover,
           child: AlbumCard(
             album: album,
+            titleSize: metrics.albumTitleSize,
             onTap: () => openAlbum(context, album),
           ),
         );
@@ -583,8 +692,9 @@ class _Rail extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final metrics = _HomeMetrics.of(context);
     return SizedBox(
-      height: WebHomeLayout.railHeight,
+      height: WebHomeLayout.railHeightFor(metrics.cover),
       child: ListView.separated(
         scrollDirection: Axis.horizontal,
         padding: const EdgeInsets.symmetric(horizontal: 16),
@@ -744,10 +854,9 @@ class _TrackCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final client = context.read<SessionController>().client;
-    final cover = client?.coverUri(song.artworkId, size: 300)?.toString();
+    final art = _localCover(context, song.artworkId, 300);
     return SizedBox(
-      width: WebHomeLayout.cover,
+      width: _HomeMetrics.of(context).cover,
       child: Material(
         color: Colors.transparent,
         child: InkWell(
@@ -757,7 +866,11 @@ class _TrackCard extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Expanded(
-                child: CoverImage(url: cover, icon: Icons.music_note_rounded),
+                child: CoverImage(
+                  url: art.$1,
+                  filePath: art.$2,
+                  icon: Icons.music_note_rounded,
+                ),
               ),
               const SizedBox(height: 8),
               Text(
@@ -792,13 +905,9 @@ class _ArtistCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final client = context.read<SessionController>().client;
-    final coverId = artist.coverArt;
-    final cover = coverId == null || coverId.isEmpty
-        ? null
-        : client?.coverUri(coverId, size: 300)?.toString();
+    final art = _localCover(context, artist.coverArt, 300);
     return SizedBox(
-      width: WebHomeLayout.cover,
+      width: _HomeMetrics.of(context).cover,
       child: Material(
         color: Colors.transparent,
         child: InkWell(
@@ -808,7 +917,11 @@ class _ArtistCard extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Expanded(
-                child: CoverImage(url: cover, icon: Icons.person_rounded),
+                child: CoverImage(
+                  url: art.$1,
+                  filePath: art.$2,
+                  icon: Icons.person_rounded,
+                ),
               ),
               const SizedBox(height: 8),
               Text(
@@ -843,10 +956,9 @@ class _PlaylistCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final client = context.read<SessionController>().client;
-    final cover = client?.coverUri(playlist.artworkId, size: 300)?.toString();
+    final art = _localCover(context, playlist.artworkId, 300);
     return SizedBox(
-      width: WebHomeLayout.cover,
+      width: _HomeMetrics.of(context).cover,
       child: Material(
         color: Colors.transparent,
         child: InkWell(
@@ -856,7 +968,11 @@ class _PlaylistCard extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Expanded(
-                child: CoverImage(url: cover, icon: Icons.queue_music_rounded),
+                child: CoverImage(
+                  url: art.$1,
+                  filePath: art.$2,
+                  icon: Icons.queue_music_rounded,
+                ),
               ),
               const SizedBox(height: 8),
               Text(
@@ -880,5 +996,40 @@ class _PlaylistCard extends StatelessWidget {
         ),
       ),
     );
+  }
+}
+
+(String?, String?) _localCover(
+  BuildContext context,
+  String? artworkId,
+  int size,
+) {
+  final file = context.read<DownloadController>().coverFile(artworkId);
+  final client = context.read<SessionController>().client;
+  final url = file == null && serverArtwork(artworkId)
+      ? client?.coverUri(artworkId, size: size)?.toString()
+      : null;
+  return (url, file);
+}
+
+class _HomeMetrics extends InheritedWidget {
+  const _HomeMetrics({
+    required this.cover,
+    required this.albumTitleSize,
+    required super.child,
+  });
+
+  final double cover;
+  final double albumTitleSize;
+
+  static _HomeMetrics of(BuildContext context) {
+    final metrics = context.dependOnInheritedWidgetOfExactType<_HomeMetrics>();
+    return metrics!;
+  }
+
+  @override
+  bool updateShouldNotify(_HomeMetrics oldWidget) {
+    return cover != oldWidget.cover ||
+        albumTitleSize != oldWidget.albumTitleSize;
   }
 }

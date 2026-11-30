@@ -9,10 +9,16 @@ import '../theme/app_colors.dart';
 import 'cover_image.dart';
 
 class AlbumCard extends StatelessWidget {
-  const AlbumCard({super.key, required this.album, required this.onTap});
+  const AlbumCard({
+    super.key,
+    required this.album,
+    required this.onTap,
+    this.titleSize = 14,
+  });
 
   final Album album;
   final VoidCallback onTap;
+  final double titleSize;
 
   @override
   Widget build(BuildContext context) {
@@ -41,7 +47,10 @@ class AlbumCard extends StatelessWidget {
               album.name,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
-              style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 14),
+              style: TextStyle(
+                fontWeight: FontWeight.w600,
+                fontSize: titleSize,
+              ),
             ),
             const SizedBox(height: 2),
             Text(

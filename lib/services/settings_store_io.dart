@@ -19,6 +19,7 @@ class SettingsStore {
   static const _offlineKey = 'offline_mode';
   static const _localeKey = 'locale';
   static const _karaokeKey = 'karaoke';
+  static const _continueKey = 'continue_playing';
 
   final FlutterSecureStorage _storage;
 
@@ -118,6 +119,23 @@ class SettingsStore {
 
   Future<void> saveKaraoke(bool enabled) {
     return _storage.write(key: _karaokeKey, value: enabled ? '1' : '0');
+  }
+
+  Future<String> loadContinue() async {
+    try {
+      final value = await _storage.read(key: _continueKey);
+      return switch (value) {
+        'library' || 'favorites' || 'smart' => value!,
+        _ => 'off',
+      };
+    } catch (_) {
+      return 'off';
+    }
+  }
+
+  Future<void> saveContinue(String mode) {
+    if (mode == 'off') return _storage.delete(key: _continueKey);
+    return _storage.write(key: _continueKey, value: mode);
   }
 
   Future<void> saveLocale(String preference) {

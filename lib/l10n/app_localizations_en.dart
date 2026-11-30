@@ -31,6 +31,35 @@ class AppLocalizationsEn extends AppLocalizations {
   String get offlineModeDetail => 'Play music saved on this phone';
 
   @override
+  String get continuePlaying => 'Continue playing';
+
+  @override
+  String get continuePlayingDetail =>
+      'When the queue ends and repeat is off, play another list.';
+
+  @override
+  String get continueOff => 'Off';
+
+  @override
+  String get continueLibrary => 'Random library';
+
+  @override
+  String get continueFavorites => 'Random favorites';
+
+  @override
+  String get continueSmart => 'Smart playlist';
+
+  @override
+  String get continueSmartDetail =>
+      'Online only. Similar tracks from each starred song, played once, then a new list.';
+
+  @override
+  String get continueNoFavorites => 'Star tracks to continue from favorites.';
+
+  @override
+  String get continueNoSmart => 'Star tracks to build a smart playlist.';
+
+  @override
   String get karaoke => 'Karaoke';
 
   @override
@@ -597,6 +626,10 @@ class AppLocalizationsEn extends AppLocalizations {
       'Albums, artists, and tracks you mark with a heart in Navidrome show up here.';
 
   @override
+  String get noOfflineFavoritesDetail =>
+      'Albums and tracks you mark with a heart on this phone show up here.';
+
+  @override
   String get playlistsUnavailable => 'Playlists unavailable';
 
   @override
@@ -605,6 +638,10 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get noPlaylistsDetail =>
       'Playlists you create on Navidrome show up here.';
+
+  @override
+  String get noOfflinePlaylistsDetail =>
+      'Playlists you save here stay on this phone.';
 
   @override
   String get rename => 'Rename';
@@ -742,6 +779,9 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get homeSuggestedIdle => 'Play a track to see similar songs.';
+
+  @override
+  String get homeSuggestedOffline => 'Suggestions need the server.';
 
   @override
   String get homePlaylists => 'Playlists';

@@ -10,11 +10,16 @@ import 'l10n/context_l10n.dart';
 import 'navigation/app_route_observer.dart';
 import 'screens/gate.dart';
 import 'services/settings_store.dart';
+import 'state/continue_controller.dart';
 import 'state/downloads.dart';
 import 'state/favorite_updates.dart';
 import 'state/karaoke.dart';
 import 'state/library_tabs.dart';
 import 'state/locale_controller.dart';
+import 'services/offline_favorites.dart';
+import 'state/offline_favorites.dart';
+import 'state/offline_playlists.dart';
+import 'state/offline_recent.dart';
 import 'state/player_controller.dart';
 import 'state/playlist_updates.dart';
 import 'state/rating_updates.dart';
@@ -77,8 +82,12 @@ class _SubsonicaAppState extends State<SubsonicaApp> {
   late final DownloadController _downloads;
   late final FavoriteUpdates _favorites;
   late final PlaylistUpdates _playlists;
+  late final OfflinePlaylistController _offlinePlaylists;
+  late final OfflineFavoriteController _offlineFavorites;
+  late final OfflineRecentController _offlineRecent;
   late final RatingUpdates _ratings;
   late final KaraokeController _karaoke;
+  late final ContinueController _continue;
   var _shownErrorId = 0;
 
   @override
@@ -93,6 +102,11 @@ class _SubsonicaAppState extends State<SubsonicaApp> {
     _player.bindSettings(_settings);
     _favorites = FavoriteUpdates();
     _playlists = PlaylistUpdates();
+    _offlinePlaylists = OfflinePlaylistController();
+    _offlineFavorites = OfflineFavoriteController();
+    _favorites.bindOffline(_offlineFavorites);
+    _offlineRecent = OfflineRecentController();
+    _player.bindOfflineRecent(_offlineRecent);
     _ratings = RatingUpdates();
     _karaoke = KaraokeController(
       _settings,
@@ -100,16 +114,40 @@ class _SubsonicaAppState extends State<SubsonicaApp> {
       _downloads,
       () => _session.client,
     );
+    _continue = ContinueController(
+      _settings,
+      _player,
+      _downloads,
+      _session,
+      _offlineFavorites,
+    );
     unawaited(_karaoke.restore());
     _session.addListener(_onSession);
+    _downloads.addListener(_syncOfflineFavorites);
     _player.addListener(_onPlayer);
     _downloads.init();
+    unawaited(_offlinePlaylists.init());
+    unawaited(_offlineFavorites.init());
+    unawaited(_offlineRecent.init());
+    _syncOfflineFavorites();
     _session.bootstrap();
   }
 
   void _onSession() {
     _player.attach(_session.client);
     _downloads.attach(_session.client);
+    _syncOfflineFavorites();
+  }
+
+  void _syncOfflineFavorites() {
+    _favorites.setOfflineList(
+      offlineFavoriteMode(
+        web: kIsWeb,
+        connected: _session.isConnected,
+        preferOffline: _downloads.playFromDownloadsOnly,
+        hasCompleted: _downloads.hasCompleted,
+      ),
+    );
   }
 
   void _onPlayer() {
@@ -164,6 +202,7 @@ class _SubsonicaAppState extends State<SubsonicaApp> {
   @override
   void dispose() {
     _session.removeListener(_onSession);
+    _downloads.removeListener(_syncOfflineFavorites);
     _player.removeListener(_onPlayer);
     _session.dispose();
     _locale.dispose();
@@ -171,8 +210,12 @@ class _SubsonicaAppState extends State<SubsonicaApp> {
     _downloads.dispose();
     _favorites.dispose();
     _playlists.dispose();
+    _offlinePlaylists.dispose();
+    _offlineFavorites.dispose();
+    _offlineRecent.dispose();
     _ratings.dispose();
     _karaoke.dispose();
+    _continue.dispose();
     super.dispose();
   }
 
@@ -186,8 +229,18 @@ class _SubsonicaAppState extends State<SubsonicaApp> {
         ChangeNotifierProvider<DownloadController>.value(value: _downloads),
         ChangeNotifierProvider<FavoriteUpdates>.value(value: _favorites),
         ChangeNotifierProvider<PlaylistUpdates>.value(value: _playlists),
+        ChangeNotifierProvider<OfflinePlaylistController>.value(
+          value: _offlinePlaylists,
+        ),
+        ChangeNotifierProvider<OfflineFavoriteController>.value(
+          value: _offlineFavorites,
+        ),
+        ChangeNotifierProvider<OfflineRecentController>.value(
+          value: _offlineRecent,
+        ),
         ChangeNotifierProvider<RatingUpdates>.value(value: _ratings),
         ChangeNotifierProvider<KaraokeController>.value(value: _karaoke),
+        ChangeNotifierProvider<ContinueController>.value(value: _continue),
         ChangeNotifierProvider(create: (_) => LibraryTabs()),
       ],
       child: Builder(

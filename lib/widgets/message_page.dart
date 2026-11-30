@@ -10,12 +10,18 @@ class MessagePage extends StatelessWidget {
     required this.title,
     this.detail,
     this.onRetry,
+    this.actionLabel,
+    this.onAction,
+    this.actionBusy = false,
   });
 
   final IconData icon;
   final String title;
   final String? detail;
   final VoidCallback? onRetry;
+  final String? actionLabel;
+  final VoidCallback? onAction;
+  final bool actionBusy;
 
   @override
   Widget build(BuildContext context) {
@@ -38,6 +44,19 @@ class MessagePage extends StatelessWidget {
                 detail!,
                 textAlign: TextAlign.center,
                 style: const TextStyle(color: AppColors.muted, height: 1.35),
+              ),
+            ],
+            if (actionLabel != null) ...[
+              const SizedBox(height: 16),
+              FilledButton(
+                onPressed: actionBusy ? null : onAction,
+                child: actionBusy
+                    ? const SizedBox(
+                        width: 18,
+                        height: 18,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : Text(actionLabel!),
               ),
             ],
             if (onRetry != null) ...[

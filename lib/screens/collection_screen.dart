@@ -13,6 +13,7 @@ import '../models/library.dart';
 import '../services/subsonic_api.dart';
 import 'album_options_sheet.dart';
 import '../state/downloads.dart';
+import '../state/offline_playlists.dart';
 import '../state/player_controller.dart';
 import '../state/playlist_updates.dart';
 import '../state/session_controller.dart';
@@ -163,6 +164,11 @@ class _CollectionScreenState extends State<CollectionScreen> {
   }
 
   Future<void> _load() async {
+    if (widget.kind == CollectionKind.playlist &&
+        widget.id.startsWith('offline-playlist:')) {
+      _showOfflinePlaylist();
+      return;
+    }
     final client = context.read<SessionController>().client;
     final localAlbum =
         widget.kind == CollectionKind.album &&
@@ -405,8 +411,59 @@ class _CollectionScreenState extends State<CollectionScreen> {
     }
   }
 
+  void _showOfflinePlaylist() {
+    final playlists = context.read<OfflinePlaylistController>();
+    if (!playlists.ready) {
+      if (!mounted) return;
+      setState(() {
+        _loading = true;
+        _error = null;
+      });
+      return;
+    }
+    final playlist = playlists.playlistFor(
+      widget.id,
+      context.read<DownloadController>().libraryTracks,
+    );
+    if (!mounted) return;
+    if (playlist == null) {
+      setState(() {
+        _loading = false;
+        _error = context.l10n.playlistNotFound;
+      });
+      return;
+    }
+    setState(() {
+      _title = playlist.name;
+      _songs = playlist.songs;
+      _count = playlist.songs.length;
+      _coverArtId = playlist.coverArt;
+      _loading = false;
+      _error = null;
+    });
+  }
+
   Future<void> _removeTrack(int index) async {
     if (_removing || index < 0 || index >= _songs.length) return;
+    if (widget.id.startsWith('offline-playlist:')) {
+      final song = _songs[index];
+      _removing = true;
+      setState(() {
+        _songs = [..._songs]..removeAt(index);
+        _count = _songs.length;
+      });
+      await context.read<OfflinePlaylistController>().removeAt(
+        widget.id,
+        index,
+      );
+      if (!mounted) return;
+      context.read<PlaylistUpdates>().notifyChanged();
+      _removing = false;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(context.l10n.removedSong(song.title))),
+      );
+      return;
+    }
     final client = context.read<SessionController>().client;
     if (client == null) return;
     final song = _songs[index];
@@ -437,6 +494,41 @@ class _CollectionScreenState extends State<CollectionScreen> {
     } finally {
       _removing = false;
     }
+  }
+
+  void _syncOfflinePlaylist(
+    OfflinePlaylistController playlists,
+    DownloadController downloads,
+  ) {
+    if (!playlists.ready) return;
+    final playlist = playlists.playlistFor(widget.id, downloads.libraryTracks);
+    if (playlist == null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) Navigator.of(context).maybePop();
+      });
+      return;
+    }
+    if (_sameSongs(_songs, playlist.songs) && _title == playlist.name) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final current = playlists.playlistFor(
+        widget.id,
+        context.read<DownloadController>().libraryTracks,
+      );
+      if (current == null) {
+        Navigator.of(context).maybePop();
+        return;
+      }
+      if (_sameSongs(_songs, current.songs) && _title == current.name) return;
+      setState(() {
+        _title = current.name;
+        _songs = current.songs;
+        _count = current.songs.length;
+        _coverArtId = current.coverArt;
+        _loading = false;
+        _error = null;
+      });
+    });
   }
 
   void _syncPhoneAlbum(DownloadController downloads) {
@@ -491,7 +583,13 @@ class _CollectionScreenState extends State<CollectionScreen> {
     }
     final client = context.read<SessionController>().client;
     final downloads = context.watch<DownloadController>();
+    final offlinePlaylists = widget.id.startsWith('offline-playlist:')
+        ? context.watch<OfflinePlaylistController>()
+        : null;
     _syncPhoneAlbum(downloads);
+    if (offlinePlaylists != null) {
+      _syncOfflinePlaylist(offlinePlaylists, downloads);
+    }
     final webCollection = _webCollection;
     final localCover = downloads.coverFile(_coverArtId);
     final cover = localCover != null || !serverArtwork(_coverArtId)
@@ -626,6 +724,7 @@ class _CollectionScreenState extends State<CollectionScreen> {
         songs: songs,
         queueTitle: _title,
         large: _webCollection,
+        favorite: true,
       ),
       CollectionKind.genre when _webCollection => TrackFavoriteControls(
         songs: songs,

@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
@@ -99,7 +100,7 @@ class _ArtistScreenState extends State<ArtistScreen> {
         icon: Icons.queue_music_rounded,
         label: context.l10n.addToQueue,
       ),
-      if (context.read<SessionController>().client != null)
+      if (!kIsWeb || context.read<SessionController>().client != null)
         MenuChoice(
           value: 'playlist',
           icon: Icons.playlist_add_rounded,

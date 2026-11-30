@@ -2,12 +2,23 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:subsonica/models/library.dart';
 import 'package:subsonica/util/album_letter_scan.dart';
 import 'package:subsonica/util/library_letter.dart';
+import 'package:subsonica/util/web_home_layout.dart';
 
 Album _album(String name) {
   return Album(id: name, name: name, artist: 'Someone');
 }
 
 void main() {
+  test('a phone home row fits three covers', () {
+    const width = 360.0;
+    final cover = WebHomeLayout.coverWidth(width, mobile: true);
+    expect(
+      cover * 3 + WebHomeLayout.railGap * 2 + WebHomeLayout.railPadding,
+      width,
+    );
+    expect(WebHomeLayout.coverWidth(1400, mobile: false), WebHomeLayout.cover);
+  });
+
   test('library letters keep A to Z and fold accents', () {
     expect(libraryLetter('Abbey Road'), 'A');
     expect(libraryLetter('  éclat'), 'E');

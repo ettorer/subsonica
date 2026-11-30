@@ -32,6 +32,37 @@ class AppLocalizationsIt extends AppLocalizations {
       'Riproduci la musica salvata su questo telefono';
 
   @override
+  String get continuePlaying => 'Continua a riprodurre';
+
+  @override
+  String get continuePlayingDetail =>
+      'Quando la coda finisce e la ripetizione è spenta, parte un altro elenco.';
+
+  @override
+  String get continueOff => 'Spento';
+
+  @override
+  String get continueLibrary => 'Libreria casuale';
+
+  @override
+  String get continueFavorites => 'Preferiti casuali';
+
+  @override
+  String get continueSmart => 'Playlist intelligente';
+
+  @override
+  String get continueSmartDetail =>
+      'Solo online. Brani simili per ogni brano preferito, una volta ciascuno, poi un nuovo elenco.';
+
+  @override
+  String get continueNoFavorites =>
+      'Segna dei brani per continuare dai preferiti.';
+
+  @override
+  String get continueNoSmart =>
+      'Segna dei brani per creare una playlist intelligente.';
+
+  @override
   String get karaoke => 'Karaoke';
 
   @override
@@ -604,6 +635,10 @@ class AppLocalizationsIt extends AppLocalizations {
       'Album, artisti e brani che segni con un cuore in Navidrome compaiono qui.';
 
   @override
+  String get noOfflineFavoritesDetail =>
+      'Album e brani che segni con un cuore su questo telefono compaiono qui.';
+
+  @override
   String get playlistsUnavailable => 'Playlist non disponibili';
 
   @override
@@ -612,6 +647,10 @@ class AppLocalizationsIt extends AppLocalizations {
   @override
   String get noPlaylistsDetail =>
       'Le playlist che crei in Navidrome compaiono qui.';
+
+  @override
+  String get noOfflinePlaylistsDetail =>
+      'Le playlist che salvi qui restano su questo telefono.';
 
   @override
   String get rename => 'Rinomina';
@@ -751,6 +790,9 @@ class AppLocalizationsIt extends AppLocalizations {
 
   @override
   String get homeSuggestedIdle => 'Riproduci un brano per vedere brani simili.';
+
+  @override
+  String get homeSuggestedOffline => 'I suggerimenti richiedono il server.';
 
   @override
   String get homePlaylists => 'Playlist';

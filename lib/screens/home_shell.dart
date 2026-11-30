@@ -23,6 +23,7 @@ import 'downloads_screen.dart';
 import 'favorites_tab.dart';
 import 'genres_tab.dart';
 import 'offline_library.dart';
+import 'web_home.dart';
 import 'playlists_tab.dart';
 import 'search_screen.dart';
 import 'settings_screen.dart';
@@ -37,6 +38,7 @@ class HomeShell extends StatefulWidget {
 
 class _HomeShellState extends State<HomeShell> with RouteAware {
   static const _genresTab = 4;
+  static const _offlineTracksTab = 3;
 
   final _search = TextEditingController();
   final _searchFocus = FocusNode();
@@ -217,7 +219,9 @@ class _HomeShellState extends State<HomeShell> with RouteAware {
                 ExcludeSemantics(
                   excluding: searching,
                   child: offline
-                      ? OfflineLibrary(tab: _offlineTab)
+                      ? _offlineTab == 0
+                            ? const WebHome(offline: true)
+                            : OfflineLibrary(tab: _offlineTab - 1)
                       : IndexedStack(
                           index: tab,
                           children: [
@@ -283,22 +287,28 @@ class _HomeShellState extends State<HomeShell> with RouteAware {
 
   Future<void> _openMenu(bool offline, bool searching) async {
     final l10n = context.l10n;
+    final onOfflineTracks = offline && _offlineTab == _offlineTracksTab;
+    final onOnlineTracks =
+        context.read<LibraryTabs>().index == 2 && !offline && !searching;
+    final trackSongs = onOfflineTracks
+        ? context.read<DownloadController>().libraryTracks
+        : _trackSongs;
     final value = await showChoiceMenu(context, [
-      if (context.read<LibraryTabs>().index == 2 && !offline && !searching) ...[
+      if (onOnlineTracks || onOfflineTracks) ...[
         MenuChoice(
           value: 'track-play-all',
           icon: Icons.play_arrow_rounded,
           label: l10n.playAll,
-          enabled: _trackSongs.isNotEmpty,
+          enabled: trackSongs.isNotEmpty,
         ),
         MenuChoice(
           value: 'track-random',
           icon: Icons.shuffle_rounded,
           label: l10n.random,
-          enabled: _trackSongs.isNotEmpty,
+          enabled: trackSongs.isNotEmpty,
         ),
       ],
-      if (!kIsWeb)
+      if (!kIsWeb && !offline)
         MenuChoice(
           value: 'downloads',
           icon: Icons.download_rounded,
@@ -326,14 +336,14 @@ class _HomeShellState extends State<HomeShell> with RouteAware {
     switch (value) {
       case 'track-play-all':
         await context.read<PlayerController>().playSongs(
-          _trackSongs,
+          trackSongs,
           startIndex: 0,
           shuffle: false,
           queueTitle: l10n.tracks,
         );
       case 'track-random':
         await context.read<PlayerController>().playSongs(
-          _trackSongs,
+          trackSongs,
           startIndex: 0,
           shuffle: true,
           queueTitle: l10n.tracks,

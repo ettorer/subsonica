@@ -17,6 +17,7 @@ class DownloadController extends ChangeNotifier implements LocalTracks {
   bool get ready => _ready;
   bool get preferOffline => false;
   bool get scanningPhoneMusic => false;
+  int get phoneScanAlbums => 0;
   bool get hasCompleted => false;
   int get byteCount => 0;
   List<DownloadEntry> get entries => const [];

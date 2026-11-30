@@ -5,6 +5,7 @@ import 'package:qr_flutter/qr_flutter.dart';
 
 import '../l10n/context_l10n.dart';
 import '../models/server_config.dart';
+import '../state/continue_controller.dart';
 import '../state/downloads.dart';
 import '../state/karaoke.dart';
 import '../state/locale_controller.dart';
@@ -56,6 +57,8 @@ class SettingsScreen extends StatelessWidget {
                     context.read<LocaleController>().setPreference(value);
                   },
                 ),
+                const SizedBox(height: 24),
+                const _ContinuePlayingField(),
                 const SizedBox(height: 8),
                 SwitchListTile(
                   contentPadding: EdgeInsets.zero,
@@ -124,6 +127,62 @@ class SettingsScreen extends StatelessWidget {
   }
 }
 
+class _ContinuePlayingField extends StatelessWidget {
+  const _ContinuePlayingField();
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = context.l10n;
+    final playing = context.watch<ContinueController>();
+    final offline = context.watch<DownloadController>().preferOffline;
+    final mode = playing.mode;
+    final shown = offline && mode == ContinueMode.smart
+        ? ContinueMode.off
+        : mode;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        DropdownButtonFormField<ContinueMode>(
+          key: ValueKey('${shown.name}-$offline'),
+          initialValue: shown,
+          isExpanded: true,
+          decoration: InputDecoration(labelText: l10n.continuePlaying),
+          items: [
+            DropdownMenuItem(
+              value: ContinueMode.off,
+              child: Text(l10n.continueOff),
+            ),
+            DropdownMenuItem(
+              value: ContinueMode.library,
+              child: Text(l10n.continueLibrary),
+            ),
+            DropdownMenuItem(
+              value: ContinueMode.favorites,
+              child: Text(l10n.continueFavorites),
+            ),
+            if (!offline)
+              DropdownMenuItem(
+                value: ContinueMode.smart,
+                child: Text(l10n.continueSmart),
+              ),
+          ],
+          onChanged: (value) {
+            if (value == null) return;
+            context.read<ContinueController>().setMode(value);
+          },
+        ),
+        const SizedBox(height: 4),
+        Text(
+          shown == ContinueMode.smart
+              ? l10n.continueSmartDetail
+              : l10n.continuePlayingDetail,
+          style: const TextStyle(color: AppColors.muted, fontSize: 13),
+        ),
+      ],
+    );
+  }
+}
+
 class _PhoneMusicScanTile extends StatelessWidget {
   const _PhoneMusicScanTile();
 
@@ -137,7 +196,9 @@ class _PhoneMusicScanTile extends StatelessWidget {
       contentPadding: EdgeInsets.zero,
       title: Text(l10n.scanPhoneMusic),
       subtitle: Text(
-        scanning ? l10n.scanningPhoneMusic : l10n.scanPhoneMusicDetail,
+        scanning
+            ? scanningPhoneMusicLabel(l10n, downloads.phoneScanAlbums)
+            : l10n.scanPhoneMusicDetail,
         style: const TextStyle(color: AppColors.muted),
       ),
       trailing: scanning
@@ -221,10 +282,7 @@ class _KaraokeTile extends StatelessWidget {
                             backgroundColor: Colors.white,
                           ),
                           const SizedBox(height: 12),
-                          SelectableText(
-                            qrUrl,
-                            textAlign: TextAlign.center,
-                          ),
+                          SelectableText(qrUrl, textAlign: TextAlign.center),
                         ],
                       ),
                       actions: [

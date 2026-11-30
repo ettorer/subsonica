@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:isolate';
@@ -6,9 +7,11 @@ import 'package:flutter/services.dart';
 
 import '../models/library.dart';
 import '../remote/lrc.dart';
+import '../util/music_only.dart';
 import 'id3_lyrics.dart';
 import 'lyrics_client.dart';
 import 'phone_catalog.dart';
+import 'phone_track_names.dart';
 
 const _phoneMusic = MethodChannel('com.subsonica.subsonica/phone_music');
 
@@ -20,7 +23,10 @@ class PhoneCatalogScan {
 }
 
 /// Reads the Android music catalog. Returns null when permission is denied.
-Future<PhoneCatalogScan?> readPhoneMusic() async {
+/// [onAlbums] reports how many visible albums have been imported so far.
+Future<PhoneCatalogScan?> readPhoneMusic({
+  void Function(int albums)? onAlbums,
+}) async {
   final allowed =
       await _phoneMusic.invokeMethod<bool>('hasPermission') == true ||
       await _phoneMusic.invokeMethod<bool>('requestPermission') == true;
@@ -36,11 +42,31 @@ Future<PhoneCatalogScan?> readPhoneMusic() async {
       // One unreadable catalog row does not stop the scan.
     }
   }
-  final covers = await _covers(rows);
+  final progress = AlbumImportCount([
+    for (final row in rows)
+      if (!isHiddenTrackPath(row.song.path)) ?row.song.albumId,
+  ]);
+  for (final row in rows) {
+    progress.addFile(row.song.albumId);
+  }
+  progress.seal();
+  void report(bool changed) {
+    if (changed) onAlbums?.call(progress.albums);
+  }
+
   final paths = [for (final row in rows) row.song.path ?? ''];
-  final lyrics = paths.isEmpty
-      ? const <String?>[]
-      : await Isolate.run(() => lyricsForPaths(paths));
+  final coversFuture = _covers(
+    rows,
+    onAlbum: (albumId) => report(progress.coverRead(albumId)),
+  );
+  final lyricsFuture = paths.isEmpty
+      ? Future.value(const <String?>[])
+      : _lyricsWithProgress(
+          paths,
+          (index) => report(progress.fileRead(rows[index].song.albumId)),
+        );
+  final covers = await coversFuture;
+  final lyrics = await lyricsFuture;
   return PhoneCatalogScan(
     tracks: [
       for (var index = 0; index < rows.length; index++)
@@ -97,8 +123,13 @@ _Row? _row(Map<Object?, Object?> info) {
   );
   if (!_musicFile(info, path)) return null;
   final albumMediaId = _int(info['albumId']);
-  final albumId = _albumId(albumMediaId, path);
-  final albumName = info['album'];
+  final names = phoneTrackNames(
+    title: info['title'] is String ? info['title'] as String : null,
+    album: info['album'] is String ? info['album'] as String : null,
+    albumMediaId: albumMediaId,
+    path: path,
+    displayName: display is String ? display : '',
+  );
   final artistName = info['artist'];
   final track = _int(info['track']);
   final disc = track != null && track >= 1000 ? track ~/ 1000 : null;
@@ -117,16 +148,16 @@ _Row? _row(Map<Object?, Object?> info) {
     playUri: uri is String && uri.isNotEmpty
         ? uri
         : 'content://media/external/audio/media/$mediaId',
-    coverId: 'phone-cover:$albumId',
+    coverId: 'phone-cover:${names.albumId}',
     song: Song(
       id: 'phone:$mediaId',
-      title: _title(info, path),
+      title: names.title,
       artist: _named(
         artistName is String ? artistName : null,
         'Unknown artist',
       ),
-      album: _albumName(albumName is String ? albumName : null, path),
-      albumId: albumId,
+      album: names.album,
+      albumId: names.albumId,
       track: number == 0 ? null : number,
       disc: disc == 0 ? null : disc,
       duration: durationMs <= 0 ? 0 : (durationMs / 1000).round(),
@@ -171,43 +202,6 @@ int? _int(Object? value) {
   return null;
 }
 
-String _albumId(int? albumId, String path) {
-  if (albumId != null && albumId > 0) return 'phone-album:$albumId';
-  return 'phone-album:folder:${_folder(path).toLowerCase()}';
-}
-
-String _albumName(String? album, String path) {
-  final named = _namedOrNull(album);
-  if (named != null) return named;
-  final folder = _folder(path);
-  final slash = folder.lastIndexOf(RegExp(r'[\\/]'));
-  final name = (slash < 0 ? folder : folder.substring(slash + 1)).trim();
-  if (name.isEmpty || name.toLowerCase() == 'music') return 'Unknown album';
-  return name;
-}
-
-String _title(Map<Object?, Object?> info, String path) {
-  final title = info['title'];
-  if (title is String && title.trim().isNotEmpty) return title.trim();
-  final display = info['displayName'];
-  if (display is String && display.trim().isNotEmpty) {
-    final dot = display.lastIndexOf('.');
-    final stem = dot <= 0 ? display : display.substring(0, dot);
-    if (stem.trim().isNotEmpty) return stem.trim();
-  }
-  final slash = path.lastIndexOf(RegExp(r'[\\/]'));
-  final name = slash < 0 ? path : path.substring(slash + 1);
-  final dot = name.lastIndexOf('.');
-  final stem = dot <= 0 ? name : name.substring(0, dot);
-  return stem.trim().isEmpty ? 'Unknown album' : stem.trim();
-}
-
-String _folder(String path) {
-  final slash = path.lastIndexOf(RegExp(r'[\\/]'));
-  if (slash <= 0) return path;
-  return path.substring(0, slash);
-}
-
 String _named(String? value, String fallback) =>
     _namedOrNull(value) ?? fallback;
 
@@ -221,6 +215,75 @@ String? _namedOrNull(String? value) {
 
 List<String?> lyricsForPaths(List<String> paths) {
   return [for (final path in paths) _lyricsJson(path)];
+}
+
+Future<List<String?>> _lyricsWithProgress(
+  List<String> paths,
+  void Function(int index) onFile,
+) async {
+  final receive = ReceivePort();
+  final errors = ReceivePort();
+  final exited = ReceivePort();
+  final lyrics = List<String?>.filled(paths.length, null);
+  final seen = <int>{};
+  final done = Completer<List<String?>>();
+  final subscription = receive.listen((message) {
+    if (message is! List || message.length != 2) return;
+    final index = message[0];
+    if (index is! int || index < 0 || index >= paths.length) return;
+    if (!seen.add(index)) return;
+    lyrics[index] = message[1] as String?;
+    onFile(index);
+    if (seen.length == paths.length && !done.isCompleted) {
+      done.complete(lyrics);
+    }
+  });
+  final failures = errors.listen((_) {
+    if (!done.isCompleted) {
+      done.completeError(StateError('lyrics'));
+    }
+  });
+  final exits = exited.listen((_) {
+    Future<void>(() {
+      if (!done.isCompleted) {
+        done.completeError(StateError('lyrics'));
+      }
+    });
+  });
+  try {
+    await Isolate.spawn(
+      _emitLyrics,
+      <Object>[paths, receive.sendPort],
+      onError: errors.sendPort,
+      onExit: exited.sendPort,
+    );
+    return await done.future;
+  } catch (_) {
+    final fallback = lyricsForPaths(paths);
+    for (var index = 0; index < paths.length; index++) {
+      if (seen.add(index)) onFile(index);
+    }
+    return fallback;
+  } finally {
+    await subscription.cancel();
+    await failures.cancel();
+    await exits.cancel();
+    receive.close();
+    errors.close();
+    exited.close();
+  }
+}
+
+void _emitLyrics(List<Object> message) {
+  final paths = (message[0] as List).cast<String>();
+  final send = message[1] as SendPort;
+  for (var index = 0; index < paths.length; index++) {
+    String? json;
+    try {
+      json = _lyricsJson(paths[index]);
+    } catch (_) {}
+    send.send(<Object?>[index, json]);
+  }
 }
 
 String? _lyricsJson(String path) {
@@ -298,7 +361,10 @@ EmbeddedLyrics? _sidecar(String path) {
   }
 }
 
-Future<Map<String, Uint8List>> _covers(List<_Row> rows) async {
+Future<Map<String, Uint8List>> _covers(
+  List<_Row> rows, {
+  void Function(String albumId)? onAlbum,
+}) async {
   final covers = <String, Uint8List>{};
   final seen = <String>{};
   for (final row in rows) {
@@ -312,6 +378,8 @@ Future<Map<String, Uint8List>> _covers(List<_Row> rows) async {
     } catch (_) {
       // A missing picture still leaves the track in the catalog.
     }
+    final albumId = row.song.albumId;
+    if (albumId != null) onAlbum?.call(albumId);
   }
   return covers;
 }
