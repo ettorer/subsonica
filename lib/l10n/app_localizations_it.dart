@@ -528,6 +528,9 @@ class AppLocalizationsIt extends AppLocalizations {
   String get addToPlaylist => 'Aggiungi alla playlist';
 
   @override
+  String get addAllToPlaylist => 'Aggiungi tutti alla playlist';
+
+  @override
   String addedToName(String name) {
     return 'Aggiunto a $name';
   }
@@ -535,6 +538,11 @@ class AppLocalizationsIt extends AppLocalizations {
   @override
   String addedTracksToName(int count, String name) {
     return 'Aggiunti $count brani a $name';
+  }
+
+  @override
+  String alreadyOnPlaylist(String name) {
+    return 'Già in $name';
   }
 
   @override

@@ -120,6 +120,39 @@ String? portableMusicPath(String? path) {
   return null;
 }
 
+/// Drops songs already stored, and a repeated song inside [incoming].
+/// A match is the same id, the same Music-folder path, or the same
+/// title, artist, and album.
+List<Song> songsNotAlreadyOnTracks(
+  List<Song> incoming,
+  List<OfflinePlaylistTrack> existing,
+) {
+  final tracks = [...existing];
+  final kept = <Song>[];
+  for (final song in incoming) {
+    if (song.id.isEmpty) continue;
+    if (tracks.any((track) => _sameTrack(track, song))) continue;
+    tracks.add(trackFromSong(song));
+    kept.add(song);
+  }
+  return kept;
+}
+
+bool _sameTrack(OfflinePlaylistTrack track, Song song) {
+  if (track.id == song.id) return true;
+  final wanted = portableMusicPath(track.path);
+  final path = portableMusicPath(song.path);
+  if (wanted != null &&
+      path != null &&
+      wanted.toLowerCase() == path.toLowerCase()) {
+    return true;
+  }
+  final title = _fold(track.title);
+  if (title.isEmpty || _fold(song.title) != title) return false;
+  return _fold(song.artist) == _fold(track.artist) &&
+      _fold(song.album) == _fold(track.album);
+}
+
 OfflinePlaylistTrack trackFromSong(Song song) {
   return OfflinePlaylistTrack(
     id: song.id,

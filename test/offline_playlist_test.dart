@@ -57,6 +57,54 @@ void main() {
     expect(resolveTrack(saved, library).id, 'local-2');
   });
 
+  test('skips a track already stored by id, path, or title', () {
+    const existing = [
+      OfflinePlaylistTrack(
+        id: 'phone:1',
+        title: 'Halo',
+        artist: 'Artist',
+        album: 'Album',
+        path: 'Music/Artist/Album/Halo.mp3',
+      ),
+    ];
+    final incoming = [
+      const Song(
+        id: 'phone:1',
+        title: 'Halo',
+        artist: 'Artist',
+        album: 'Album',
+      ),
+      const Song(
+        id: 'phone:9',
+        title: 'Other',
+        artist: 'Artist',
+        album: 'Album',
+        path: '/storage/emulated/0/Music/Artist/Album/Halo.mp3',
+      ),
+      const Song(
+        id: 'phone:3',
+        title: 'halo',
+        artist: ' artist ',
+        album: 'Album',
+      ),
+      const Song(
+        id: 'phone:4',
+        title: 'Live',
+        artist: 'Artist',
+        album: 'Album',
+      ),
+      const Song(
+        id: 'phone:4',
+        title: 'Live',
+        artist: 'Artist',
+        album: 'Album',
+      ),
+    ];
+    expect(songsNotAlreadyOnTracks(incoming, existing).map((song) => song.id), [
+      'phone:4',
+    ]);
+  });
+
   test('round-trips playlists through the json file', () async {
     final file = File(
       '${Directory.systemTemp.path}/subsonica-playlists-${DateTime.now().microsecondsSinceEpoch}.json',

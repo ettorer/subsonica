@@ -1052,6 +1052,12 @@ abstract class AppLocalizations {
   /// **'Add to playlist'**
   String get addToPlaylist;
 
+  /// No description provided for @addAllToPlaylist.
+  ///
+  /// In en, this message translates to:
+  /// **'Add all to playlist'**
+  String get addAllToPlaylist;
+
   /// No description provided for @addedToName.
   ///
   /// In en, this message translates to:
@@ -1063,6 +1069,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Added {count} tracks to {name}'**
   String addedTracksToName(int count, String name);
+
+  /// No description provided for @alreadyOnPlaylist.
+  ///
+  /// In en, this message translates to:
+  /// **'Already on {name}'**
+  String alreadyOnPlaylist(String name);
 
   /// No description provided for @playlistOwnerOnly.
   ///

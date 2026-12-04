@@ -22,7 +22,7 @@ class OfflinePlaylistController extends ChangeNotifier {
 
   Future<void> delete(String id) async {}
 
-  Future<void> addSongs(String id, List<Song> songs) async {}
+  Future<List<Song>> addSongs(String id, List<Song> songs) async => const [];
 
   Future<void> removeAt(String id, int index) async {}
 }

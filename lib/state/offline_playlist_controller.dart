@@ -33,10 +33,11 @@ class OfflinePlaylistController extends ChangeNotifier {
   }
 
   Future<Playlist> create(String name, {List<Song> songs = const []}) async {
+    final fresh = songsNotAlreadyOnTracks(songs, const []);
     final data = OfflinePlaylistData(
       id: _newId(),
       name: name.trim(),
-      tracks: [for (final song in songs) trackFromSong(song)],
+      tracks: [for (final song in fresh) trackFromSong(song)],
     );
     _items = [..._items, data];
     await _save();
@@ -64,23 +65,32 @@ class OfflinePlaylistController extends ChangeNotifier {
     await _save();
   }
 
-  Future<void> addSongs(String id, List<Song> songs) async {
-    if (songs.isEmpty) return;
-    _items = [
-      for (final item in _items)
-        if (item.id == id)
-          OfflinePlaylistData(
-            id: item.id,
-            name: item.name,
-            tracks: [
-              ...item.tracks,
-              for (final song in songs) trackFromSong(song),
-            ],
-          )
-        else
-          item,
-    ];
+  Future<List<Song>> addSongs(String id, List<Song> songs) async {
+    if (songs.isEmpty) return const [];
+    final next = <OfflinePlaylistData>[];
+    var added = const <Song>[];
+    for (final item in _items) {
+      if (item.id != id) {
+        next.add(item);
+        continue;
+      }
+      final fresh = songsNotAlreadyOnTracks(songs, item.tracks);
+      added = fresh;
+      next.add(
+        OfflinePlaylistData(
+          id: item.id,
+          name: item.name,
+          tracks: [
+            ...item.tracks,
+            for (final song in fresh) trackFromSong(song),
+          ],
+        ),
+      );
+    }
+    _items = next;
+    if (added.isEmpty) return const [];
     await _save();
+    return added;
   }
 
   Future<void> removeAt(String id, int index) async {

@@ -10,6 +10,7 @@ import '../models/library.dart';
 import '../models/playback_resume.dart';
 import '../models/server_config.dart';
 import 'io_error.dart';
+import 'library_search.dart';
 
 const subsonicApiVersion = '1.16.1';
 const subsonicClientName = 'Subsonica';
@@ -622,14 +623,24 @@ class SubsonicClient {
     return parsed;
   }
 
-  Future<SearchResult> search(String query) async {
+  Future<SearchResult> search(
+    String query, {
+    LibrarySearch scope = LibrarySearch.mixed,
+  }) async {
+    final counts = countsFor(scope);
     final data = await _request('search3.view', {
       'query': query,
-      'artistCount': '20',
-      'albumCount': '30',
-      'songCount': '40',
+      'artistCount': '${counts.artists}',
+      'albumCount': '${counts.albums}',
+      'songCount': '${counts.songs}',
     });
-    return parseSearch(data['searchResult3']);
+    final result = parseSearch(data['searchResult3']);
+    if (scope != LibrarySearch.artists) return result;
+    return SearchResult(
+      artists: artistsWithAlbums(result.artists),
+      albums: result.albums,
+      songs: result.songs,
+    );
   }
 
   Future<void> scrobble(String id, {required bool submission}) async {

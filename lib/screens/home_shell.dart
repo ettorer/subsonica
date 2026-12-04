@@ -8,6 +8,7 @@ import '../l10n/context_l10n.dart';
 import '../models/library.dart';
 import '../navigation/app_route_observer.dart';
 import '../theme/app_colors.dart';
+import '../services/library_search.dart';
 import '../state/downloads.dart';
 import '../state/library_tabs.dart';
 import '../state/player_controller.dart';
@@ -37,6 +38,9 @@ class HomeShell extends StatefulWidget {
 }
 
 class _HomeShellState extends State<HomeShell> with RouteAware {
+  static const _albumsTab = 1;
+  static const _tracksTab = 2;
+  static const _artistsTab = 3;
   static const _genresTab = 4;
   static const _offlineTracksTab = 3;
 
@@ -238,7 +242,16 @@ class _HomeShellState extends State<HomeShell> with RouteAware {
                           ],
                         ),
                 ),
-                if (searching) SearchScreen(query: _submittedQuery),
+                if (searching)
+                  SearchScreen(
+                    query: _submittedQuery,
+                    scope: switch (tab) {
+                      _albumsTab => LibrarySearch.albums,
+                      _tracksTab => LibrarySearch.tracks,
+                      _artistsTab => LibrarySearch.artists,
+                      _ => LibrarySearch.mixed,
+                    },
+                  ),
               ],
             ),
           ),

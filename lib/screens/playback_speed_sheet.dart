@@ -212,7 +212,11 @@ class _PlaybackSpeedSheetState extends State<PlaybackSpeedSheet> {
             contentPadding: const EdgeInsets.only(left: 8, right: 8),
             leading: const Icon(Icons.playlist_add_rounded),
             title: Text(l10n.addToPlaylist),
-            onTap: () => showAddToPlaylistSheet(context, song),
+            onTap: () async {
+              final added = await showAddToPlaylistSheet(context, song);
+              if (!added || !context.mounted) return;
+              Navigator.of(context).pop();
+            },
           ),
         ],
         const Divider(height: 1, color: AppColors.outline),

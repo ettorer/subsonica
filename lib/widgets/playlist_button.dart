@@ -4,6 +4,7 @@ import 'package:provider/provider.dart';
 
 import '../l10n/context_l10n.dart';
 import '../models/library.dart';
+import '../services/playlist_songs.dart';
 import '../services/subsonic_api.dart';
 import '../state/downloads.dart';
 import '../state/offline_playlists.dart';
@@ -37,19 +38,36 @@ class PlaylistButton extends StatelessWidget {
   }
 }
 
-Future<void> showAddToPlaylistSheet(BuildContext context, Song song) {
+String? lastPlaylistId;
+
+/// Create stays first in the sheet. The playlist used last follows it.
+List<Playlist> playlistsWithLastFirst(
+  List<Playlist> playlists,
+  String? lastId,
+) {
+  if (lastId == null || lastId.isEmpty) return playlists;
+  final index = playlists.indexWhere((playlist) => playlist.id == lastId);
+  if (index <= 0) return playlists;
+  return [
+    playlists[index],
+    for (var i = 0; i < playlists.length; i++)
+      if (i != index) playlists[i],
+  ];
+}
+
+Future<bool> showAddToPlaylistSheet(BuildContext context, Song song) {
   return showAddSongsToPlaylistSheet(context, [song], label: song.title);
 }
 
-Future<void> showAddSongsToPlaylistSheet(
+Future<bool> showAddSongsToPlaylistSheet(
   BuildContext context,
   List<Song> songs, {
   required String label,
-}) {
-  return showDialog<void>(
+}) async {
+  final added = await showDialog<bool>(
     context: context,
     barrierColor: const Color(0x99000000),
-    builder: (context) {
+    builder: (dialogContext) {
       final media = MediaQuery.of(context);
       final height = media.size.height * 0.55;
       return Dialog(
@@ -83,7 +101,11 @@ Future<void> showAddSongsToPlaylistSheet(
                 ),
                 const SizedBox(height: 8),
                 Expanded(
-                  child: _AddToPlaylistSheet(songs: songs, label: label),
+                  child: _AddToPlaylistSheet(
+                    songs: songs,
+                    label: label,
+                    navigator: Navigator.of(dialogContext),
+                  ),
                 ),
               ],
             ),
@@ -92,13 +114,19 @@ Future<void> showAddSongsToPlaylistSheet(
       );
     },
   );
+  return added ?? false;
 }
 
 class _AddToPlaylistSheet extends StatefulWidget {
-  const _AddToPlaylistSheet({required this.songs, required this.label});
+  const _AddToPlaylistSheet({
+    required this.songs,
+    required this.label,
+    required this.navigator,
+  });
 
   final List<Song> songs;
   final String label;
+  final NavigatorState navigator;
 
   @override
   State<_AddToPlaylistSheet> createState() => _AddToPlaylistSheetState();
@@ -137,7 +165,7 @@ class _AddToPlaylistSheetState extends State<_AddToPlaylistSheet> {
       );
       if (!mounted) return;
       setState(() {
-        _playlists = playlists;
+        _playlists = playlistsWithLastFirst(playlists, lastPlaylistId);
         _loading = false;
         _error = null;
       });
@@ -153,7 +181,7 @@ class _AddToPlaylistSheetState extends State<_AddToPlaylistSheet> {
       final playlists = await client.getPlaylists();
       if (!mounted) return;
       setState(() {
-        _playlists = playlists;
+        _playlists = playlistsWithLastFirst(playlists, lastPlaylistId);
         _loading = false;
       });
     } catch (error) {
@@ -178,15 +206,12 @@ class _AddToPlaylistSheetState extends State<_AddToPlaylistSheet> {
         _addingId = _creatingId;
         _error = null;
       });
-      await context.read<OfflinePlaylistController>().create(
+      final created = await context.read<OfflinePlaylistController>().create(
         name,
         songs: widget.songs,
       );
       if (!mounted) return;
-      context.read<PlaylistUpdates>().notifyChanged();
-      final messenger = ScaffoldMessenger.of(context);
-      Navigator.of(context).pop();
-      messenger.showSnackBar(SnackBar(content: Text(_addedText(name))));
+      _finish(created.id, name, created.songCount, created: true);
       return;
     }
     final client = context.read<SessionController>().client;
@@ -196,15 +221,13 @@ class _AddToPlaylistSheetState extends State<_AddToPlaylistSheet> {
       _error = null;
     });
     try {
+      final fresh = songsNotAlreadyIn(widget.songs, const []);
       await client.createPlaylist(
         name,
-        songIds: [for (final song in widget.songs) song.id],
+        songIds: [for (final song in fresh) song.id],
       );
       if (!mounted) return;
-      context.read<PlaylistUpdates>().notifyChanged();
-      final messenger = ScaffoldMessenger.of(context);
-      Navigator.of(context).pop();
-      messenger.showSnackBar(SnackBar(content: Text(_addedText(name))));
+      _finish(null, name, fresh.length, created: true);
     } catch (error) {
       if (!mounted) return;
       setState(() {
@@ -221,17 +244,12 @@ class _AddToPlaylistSheetState extends State<_AddToPlaylistSheet> {
         _addingId = playlist.id;
         _error = null;
       });
-      await context.read<OfflinePlaylistController>().addSongs(
+      final added = await context.read<OfflinePlaylistController>().addSongs(
         playlist.id,
         widget.songs,
       );
       if (!mounted) return;
-      context.read<PlaylistUpdates>().notifyChanged();
-      final messenger = ScaffoldMessenger.of(context);
-      Navigator.of(context).pop();
-      messenger.showSnackBar(
-        SnackBar(content: Text(_addedText(playlist.name))),
-      );
+      _finish(playlist.id, playlist.name, added.length, created: false);
       return;
     }
     final client = context.read<SessionController>().client;
@@ -241,16 +259,16 @@ class _AddToPlaylistSheetState extends State<_AddToPlaylistSheet> {
       _error = null;
     });
     try {
-      await client.addSongsToPlaylist(playlist.id, [
-        for (final song in widget.songs) song.id,
-      ]);
+      final current = await client.getPlaylist(playlist.id);
       if (!mounted) return;
-      context.read<PlaylistUpdates>().notifyChanged();
-      final messenger = ScaffoldMessenger.of(context);
-      Navigator.of(context).pop();
-      messenger.showSnackBar(
-        SnackBar(content: Text(_addedText(playlist.name))),
-      );
+      final fresh = songsNotAlreadyIn(widget.songs, current.songs);
+      if (fresh.isNotEmpty) {
+        await client.addSongsToPlaylist(playlist.id, [
+          for (final song in fresh) song.id,
+        ]);
+      }
+      if (!mounted) return;
+      _finish(playlist.id, playlist.name, fresh.length, created: false);
     } catch (error) {
       if (!mounted) return;
       setState(() {
@@ -260,10 +278,26 @@ class _AddToPlaylistSheetState extends State<_AddToPlaylistSheet> {
     }
   }
 
-  String _addedText(String name) {
-    final count = widget.songs.length;
-    if (count == 1) return context.l10n.addedToName(name);
-    return context.l10n.addedTracksToName(count, name);
+  void _finish(String? id, String name, int added, {required bool created}) {
+    if (id != null) lastPlaylistId = id;
+    if (added > 0 || created) {
+      context.read<PlaylistUpdates>().notifyChanged();
+    }
+    final messenger = ScaffoldMessenger.of(context);
+    _close(true);
+    messenger.showSnackBar(
+      SnackBar(content: Text(_resultText(name, added, created: created))),
+    );
+  }
+
+  void _close(bool added) {
+    widget.navigator.pop(added);
+  }
+
+  String _resultText(String name, int added, {required bool created}) {
+    if (!created && added == 0) return context.l10n.alreadyOnPlaylist(name);
+    if (added <= 1) return context.l10n.addedToName(name);
+    return context.l10n.addedTracksToName(added, name);
   }
 
   String _playlistChangeMessage(Object error, Playlist playlist) {
